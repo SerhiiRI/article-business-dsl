@@ -1,0 +1,516 @@
+* Частина 4. Патерни. Коли формат стає машиною
+
+Ця частина буде якраз про те, як усе вищенаписане застосовувати на практиці, вона повинна гасити інженерні питання по імплементації. Але треба розуміти, що моє представлення - це не кінцева архітектура, оскільки я вже два роки активно досліджую проблеми та пишу рішення з використанням Commando у його абсолютній формі, - усе згадане тут - це про патерни використання, що дозволяють продукту функціонувати.
+
+В цьому є певна іронія, адже я кілька разів думав про написання Фреймворку на базі Commando, але це було б погано. Командо - це пластилін й ним можна ліпити свою систему поверх будь-яких інших систем й це працює. Пропоную рухатися від проблеми до проблеми, користуючись виведеними нами в попередніх частинах методиками.
+
+Коротке нагадування про словничок термінів
+
+ *Інструкція* - один великий JSON-shape-like об'єкт описаний в довільному порядку з довільною глибиною.
+
+ *Команда* - значення, яке хтось у словнику впізнав. Все, що не впізнали, лишається звичайними даними й спокійно лежить собі далі.
+
+ *Реєстр* - той самий словник. Перелік описів того, що вважати командою: як її впізнати, як перевірити, як виконати, від чого вона залежить.
+
+** Як завести Commando у систему
+
+Ця бібліотека вкрай компактна та чиста за своєю суттю, в неї одна залежність (metosin/malli), а також мінімум виведеного API на зовні, фактично одна функція, що запускає парсування та виконання (execute/виконавець). Перейдіть до ~README.md~ та почитайте про кроки інсталяції https://github.com/funkcjonariusze/commando
+
+*(1) Заводимо пакет в систему*
+#+begin_src bash
+  {org.clojars.funkcjonariusze/commando {:mvn/version "1.2.0"}}
+#+end_src
+
+*(2) Використовуємо*
+#+begin_src clojure
+  (require '[commando.core :as commando])
+  (require '[commando.commands.builtin :as commands-builtin])
+
+  (commando/execute
+    [commands-builtin/command-from-spec]
+    {"1" 1
+     "2" {:commando/from ["1"]}
+     "3" {:commando/from ["2"]}})
+
+  ;; RETURN =>
+  ;;   {:instruction {"1" 1, "2" 1, "3" 1}
+  ;;    :status :ok
+  ;;    :errors []
+  ;;    :warnings []
+  ;;    :successes [{:message "All commands executed successfully"}]}
+
+  ;; JSON example
+  (commando/execute
+    [commands-builtin/command-from-spec]
+    (clojure.data.json/read 
+      "{\"1\": 1
+        \"2\": {\"commando-from\": [\"1\"]}
+        \"3\": {\"commando-from\": [\"2\"]}}"))
+
+  ;; RETURN =>
+  ;;   {:instruction {"1" 1, "2" 1, "3" 1} ...}
+#+end_src
+
+ А далі: "куди з цим", - це рішення окремої проблеми того, як Ви це хочете використати та специфіки домену. Частину з "ідей" використання обговоримо в рамках наступних проблем. Втім для наглядності заміни класичного REST на командо ми "прищепимо" командо як на прикладах вище до вигаданого проекту з Clojure екосистемою. Класичного веб сервісу.
+
+ Для справедливості в репозиторії бібліотеки є достатня кількість [[https://github.com/funkcjonariusze/commando/tree/main/examples][прикладів]], щоб змогти додати commando до Вашої системи.
+
+#+begin_src clojure
+  (ns myapp.system)
+
+  ;; Контекст системи. Живе НАВКОЛО виконання, а не всередині інструкції.
+  ;; Те саме правило з частини 3: те, чим володіє бізнес,
+  ;; та усе, чим володіє система, лишається в системі.
+  (def ^:dynamic *system-context* nil)
+
+  (ns myapp.web
+    (:require
+     [commando.core             :as commando]
+     [commando.commands.builtin :as commands-builtin]
+     [myapp.db                  :as db]
+     [myapp.mailer              :as mailer]
+     [myapp.system              :refer [*system-context*]]
+     [ring.adapter.jetty        :as jetty]
+     [ring.middleware.json      :as ring-json]))
+
+  ;; Реєстр - це межа дозволеного. Чого тут немає, того не існує:
+  ;; клієнт може прислати що завгодно, але виконається тільки те,
+  ;; що словник упізнав. Решта лишиться даними.
+  (def rest-api-registry
+    (commando/registry-create
+      [commands-builtin/command-from-spec
+       ;; ^-- щоб парсер розумів :commando/from / "commando-from"
+       commands-builtin/command-mutation-spec
+       ;; ^-- щоб парсер розумів :commando/mutation / "commando-mutation"
+       ]))
+
+  (defn commando-handler [request]
+    ;; wrap-json-body уже перетворив тіло запиту на мапу зі СТРОКОВИМИ ключами,
+    ;; тобто рівно в ту форму, яку командо їсть як є: {"commando-mutation" ...}
+    (if-let [instruction (not-empty (:body request))]
+      (let [result
+            (binding [*system-context*
+                      {:db      (db/connection)
+                       :smtp    (mailer/smtp)
+                       ;; ці дві речі клієнт не задає й ніколи не побачить
+                       :user-id (get-in request [:session :user-id])
+                       :tenant  (get-in request [:session :tenant])}]
+              (commando/execute rest-api-registry instruction))]
+        {:status (if (commando/ok? result) 200 500)
+         :body   (select-keys result [:status :instruction :errors :warnings])})
+      {:status 400
+       :body   {:status :failed
+                :errors [{:message "Instruction is empty"}]}}))
+
+  (def app
+    (-> commando-handler
+      ring-json/wrap-json-body
+      ring-json/wrap-json-response))
+
+  (defonce server (jetty/run-jetty #'app {:port 8080 :join? false}))
+#+end_src
+
+Перевіряємо, чи наш сервіс зібрався добре. Поки ми не додаємо жодного домену, commando працює за своєю суттю.
+
+#+begin_src bash
+  curl -s -X POST http://localhost:8080/ \
+       -H 'Content-Type: application/json' \
+       -d '{"1": 1,
+            "2": {"commando-from": ["1"]},
+            "3": {"commando-from": ["2"]}}'
+
+  # {"status": "ok",
+  #  "instruction": {"1": 1, "2": 1, "3": 1},
+  #  "errors": [],
+  #  "warnings": []}
+#+end_src
+
+Або якщо ви хочете мати свободу та транспортувати усе через EDN структури, що у світі clojure дуже цінується - тоді треба ще налагодити транспорт через Transit.
+
+#+begin_src clojure
+  (ns myapp.web-transit
+    (:require
+     ;; ...
+     [ring.middleware.transit   :as ring-transit]))
+
+  (defn commando-handler [request]
+    (if-let [instruction (:instruction (:body request))]
+      (let [result (binding [*system-context*
+                             {:db      (db/connection)
+                              :smtp    (mailer/smtp)
+                              :user-id (get-in request [:session :user-id])
+                              :tenant  (get-in request [:session :tenant])}]
+                     (commando/execute rest-api-registry instruction))]
+        {:status  (if (commando/ok? result) 200 500)
+         :headers {"Content-Type" "application/transit+json; charset=UTF-8"}
+         :body    (select-keys result [:status :instruction :errors :warnings])})
+      {:status  400
+       :headers {"Content-Type" "application/transit+json; charset=UTF-8"}
+       :body    {:status :failed
+                 :errors [{:message "Instruction is empty"}]}}))
+
+  (def app
+    (-> commando-handler
+      ring-transit/wrap-transit-body
+      ring-transit/wrap-transit-response))
+#+end_src
+
+Уся ідея та простота в тім, що командо не вимагає від вас переходу усієї системи на цей підхід - воно ідеально чіпляється на будь-який роут й живе собі в системі як мікромеханіка.
+
+Далі ми спробуємо абстрагувати Ваш домен. Шукаємо функції по системі, котрі Ви хочете абстрагувати
+
+Візьмімо найбуденнішу річ, яку кожен із нас писав щонайменше двічі, - реєстрацію. Створити акаунт, зробити новому користувачеві його робочий простір, надіслати вітальний лист. Класично це виглядає так:
+
+#+begin_src clojure
+  ;; POST /signup
+  (defn signup-handler [request]
+    (let [{:keys [email full-name]} (:body request)
+          user      (users/create-user!      db   {:email email :full-name full-name})
+          workspace (workspaces/create-workspace! db {:owner-id (:user_id user)
+                                                      :name     (str full-name "'s space")})]
+      (mailer/send-template-email! smtp {:to email :template :welcome})
+      {:status 200 :body {:user-id (:user_id user)}}))
+#+end_src
+
+Нічого поганого в цьому коді немає - рівно доти, доки не приходить друге прохання. /А зроби те саме, але без листа - ми імпортуємо базу з CRM./ /А зроби те саме, але з двома просторами./ /А заведи користувача без простору взагалі - він приєднається до чужого./ І з'являється ~POST /signup~, ~POST /signup-silent~, ~POST /users/bulk-import~ - три ендпоінти, які всередині відрізняються одним рядком. Порядок кроків у кожному з них закодовано послідовністю ~let~, тобто закодовано в програмі, а не в даних; щоб змінити фразу, треба змінити код.
+
+Тепер подивімося на те саме інакше. У системі вже лежать усі три потрібні функції. Написані в різні роки різними людьми, які ніколи не знали одна про одну. Спільне в них одне: першим аргументом кожна бере шматок системи (з'єднання, smtp), а другим - бізнес-факти.
+
+#+begin_src clojure
+  (ns myapp.users)
+
+  (defn create-user!
+    [db {:keys [email full-name]}]
+    ;; ... INSERT INTO users ...
+    ;; RETURN =>
+    {:user_id    4177
+     :user_email email
+     :user_name  full-name})
+
+
+  (ns myapp.workspaces)
+
+  (defn create-workspace!
+    [db {:keys [owner-id name]}]
+    ;; ... INSERT INTO workspaces + INSERT INTO memberships ...
+    ;; RETURN =>
+    {:workspace_id   908
+     :workspace_name name})
+
+
+  (ns myapp.mailer)
+
+  (defn send-template-email!
+    [smtp {:keys [to template payload]}]
+    ;; ...
+    ;; RETURN =>
+    {:message_id "message-77213"})
+#+end_src
+
+Кожна з них сама по собі корисна й самодостатня. Бракує лише одного - способу сказати їх однією фразою, не вписуючи цю фразу в код. Тож ми не пишемо четвертий ендпоінт: ми дамо кожній функції ім'я й дозволимо клієнту скласти з них речення самому.
+
+Для даного API чи просто високорівневих функцій ми створюємо враппери через ~commands-builtin/command-mutation~
+
+#+begin_src clojure
+  (ns myapp.commands
+    (:require
+     [commando.commands.builtin :as commands-builtin]
+     [myapp.mailer              :as mailer]
+     [myapp.system              :refer [*system-context*]]
+     [myapp.users               :as users]
+     [myapp.workspaces          :as workspaces]))
+
+  ;; Враппер Commando - це межа між мовою системи й мовою контракту.
+
+  (defmethod commands-builtin/command-mutation "create_user"
+    [_ {:strs [email full_name]}]
+    (let [user (users/create-user!
+                 (get *system-context* :db)
+                 {:email     email
+                  :full-name full_name})]
+      {"user_id" (:user_id user)
+       "email"   (:user_email user)}))
+
+  (defmethod commands-builtin/command-mutation "create_workspace"
+    [_ {:strs [owner_id workspace_name]}]
+    (let [workspace (workspaces/create-workspace!
+                      (get *system-context* :db)
+                      {:owner-id owner_id
+                       :name     workspace_name})]
+      {"workspace_id"   (:workspace_id workspace)
+       "workspace_name" (:workspace_name workspace)}))
+
+  (defmethod commands-builtin/command-mutation "send_welcome_email"
+    [_ {:strs [user_id email]}]
+    (mailer/send-template-email!
+      (get *system-context* :smtp)
+      {:to       email
+       :template :welcome
+       :payload  {:user-id user_id}})
+    {"sent" true})
+#+end_src
+
+Ось і все, що нам було потрібно, тепер UI чи клієнт висилає на клавішу ~"зареєструй"~ нового користувача й пересилає ось такий об'єкт.
+(я не пишу JSON а одразу Clojure Map після того як вона попала в ring request об'єкт)
+
+#+begin_src clojure
+  {"user"
+   {"commando-mutation" "create_user"
+    "email"             "anna@example.com"
+    "full_name"         "Anna Kovalenko"}
+
+   "workspace"
+   {"commando-mutation" "create_workspace"
+    "owner_id"          {"commando-from" ["user"] "=>" ["get" "user_id"]}
+    "workspace_name"    "Anna's space"}
+
+   "welcome"
+   {"commando-mutation" "send_welcome_email"
+    "user_id"           {"commando-from" ["user"] "=>" ["get" "user_id"]}
+    "email"             {"commando-from" ["user"] "=>" ["get" "email"]}}}
+#+end_src
+
+ Порядку тут ніхто не задавав. ~"user"~ піде першим не тому, що написаний
+ першим, а тому, що двоє інших чекають на його id. А от ~"workspace"~ та ~"welcome"~ одне про одного не знають зовсім - це дві незалежні гілки, і видно, що перед нами граф, а не список. Драйвер ~"=>" ["get" "user_id"]~
+ це просто витягування ключа з результату кроку, щоб не тягнути цілу мапу (роз'яснення детальніше в ~README.md~ Commando).
+
+Зверніть увагу, що сталося з тими трьома проханнями, через які раніше народжувалися три ендпоінти. Непотрібен email лист? Клієнт просто видали крок ~"welcome"~ з Інструкції. /Два простори/ - пише ~"workspace"~ двічі під різними іменами; обидва залежать від того самого ~"user"~, тож поїдуть після нього, а між собою - як складеться (нас та бізнес це не цікавить). /Користувач без простору/ - лишається один крок ~"user"~. Жодного релізу бекенду: змінилося речення, а не словник.
+
+Ну й тепер робимо CURL запит, щоб затестити, чи усе працює
+
+#+begin_src bash
+  curl -s -X POST http://localhost:8080/ \
+       -H 'Content-Type: application/json' \
+       -d '{"user":
+            {"commando-mutation": "create_user",
+             "email": "anna@example.com",
+             "full_name": "Anna Kovalenko"},
+
+            "workspace":
+            {"commando-mutation": "create_workspace",
+             "owner_id": {"commando-from": ["user"], "=>": ["get", "user_id"]},
+             "workspace_name": "Anna'"'"'s space"},
+
+            "welcome":
+            {"commando-mutation": "send_welcome_email",
+             "user_id": {"commando-from": ["user"], "=>": ["get", "user_id"]},
+             "email":   {"commando-from": ["user"], "=>": ["get", "email"]}}}'
+
+  # {"status": "ok",
+  #  "instruction": {
+  #    "user":      {"user_id": 4177, "email": "anna@example.com"},
+  #    "workspace": {"workspace_id": 908, "workspace_name": "Anna's space"},
+  #    "welcome":   {"sent": true}},
+  #  "errors": [],
+  #  "warnings": []}
+#+end_src
+
+На виході - значення (+звіт), у якому команди повернули свої результати; що з ними робити далі - вже питання клієнта. Якби ~"create_workspace"~ упав, ми б побачили ~:status "failed"~, помилку з іменем кроку, а в інструкції - користувача вже створеного, простір - ні. Точка зупинки видна, і що з нею робити (транзакція, компенсуючий крок) - рішення Вашої системи, як ми домовилися в частині 3.
+
+або ж, оскільки це методи кложур, можемо протестувати як є це в REPL.
+
+#+begin_src clojure
+  (require '[commando.core  :as commando]
+           '[myapp.commands]                      ;; щоб defmethod-и зареєструвалися
+           '[myapp.system  :refer [*system-context*]]
+           '[myapp.web     :refer [rest-api-registry]])
+
+  ;; Ніякого HTTP. Той самий реєстр, та сама інструкція, той самий результат -
+  ;; просто контекст тут збираємо руками, а не з сесії.
+  (binding [*system-context* {:db   (myapp.db/connection)
+                              :smtp (myapp.mailer/smtp)}]
+    (commando/execute
+      rest-api-registry
+      {"user"
+       {"commando-mutation" "create_user"
+        "email"             "anna@example.com"
+        "full_name"         "Anna Kovalenko"}
+
+       "workspace"
+       {"commando-mutation" "create_workspace"
+        "owner_id"          {"commando-from" ["user"] "=>" ["get" "user_id"]}
+        "workspace_name"    "Anna's space"}
+
+       "welcome"
+       {"commando-mutation" "send_welcome_email"
+        "user_id"           {"commando-from" ["user"] "=>" ["get" "user_id"]}
+        "email"             {"commando-from" ["user"] "=>" ["get" "email"]}}}))
+
+  ;; RETURN =>
+  ;;   {:status :ok
+  ;;    :instruction {"user"      {"user_id" 4177
+  ;;                               "email" "anna@example.com"}
+  ;;                  "workspace" {"workspace_id" 908
+  ;;                               "workspace_name" "Anna's space"}
+  ;;                  "welcome"   {"sent" true}}
+  ;;    :errors []
+  ;;    :warnings []
+  ;;    :successes [{:message "Commands were successfully collected"}
+  ;;                {:message "Dependency map was successfully built"}
+  ;;                ...
+  ;;                {:message "All commands executed successfully"}]
+  ;;    ...}
+#+end_src
+
+ А оскільки це звичайний виклик функції, у REPL доступне все, чого не видно крізь HTTP ~:internal/cm-running-order~ (у якому порядку воно поїде), ~:internal/cm-dependency~ (хто від кого залежить), ~:stats~ (скільки що коштувало). Для очей є ~(commando.debug/execute-debug registry instruction :table)~ або ~:tree~ / ~:graph~ - той самий план, намальований.
+
+ *Порада.* Основний базис ми вивели з цього. І це найкраще. Бо тепер у нас є архітектура. Це не означає, що усе треба виставляти на зовні, цей самий патерн можна використовувати прямо для того, щоб з нашого параметризованого REST під god-функцією запускати ~commando/execute~ Інструкції - і це насправді допоможе не змінюючи правил життя екосистеми, якщо ви, Архітектор, поволі рефакторизуєте систему всередині, поволі готуючи її до редизайну. Семантичний контракт Командо ідеальний, коли доводиться переводити заплутаний ентерпрайз на впорядковані домени. Бо усе стає явно та наглядно, для цього commando можна не випускати в світ аж до останнього моменту, коли усе буде готово.
+
+** Безпека
+
+ Різниця з REST тут одна, але принципова. У REST дозвіл прив'язаний до адреси: або тобі можна ~POST /signup~, або ні. Тут адреси немає - є словник. Тож і питання інше: не "чи пустити тебе на цей роут", а "чи можна тобі це слово". Перевірка переїжджає з входу в систему на кожен окремий крок.
+
+ А далі усе доволі просто. Commando не є безпечний за природою, - це процесор для команд. Але увесь цей процесор, а саме ~commando/execute~ це просто набір кроків, котрі можна або скоротити для певної цілі, або продовжити. Ось що відбувається, коли ви робите ~(commando/execute registry instruction)~
+ 1. На базі поданих у ~registry~ специфікацій словників (в термінології бібліотеки CommandMapSpec) ми створюємо об'єкт ~registry~ для внутрішньої роботи.
+ 2. Крок пошуку команд по структурі ~instruction~ котру пересилають. Наприклад ~{:commando/from ...}~ це команда.
+ 3. Створення дерева залежностей. Щоб зрозуміти які команди від яких залежать - DAG.
+ 4. Сортування по DAG структурі, щоб повернути послідовність команд для запуску.
+ 5. Виконання ваших команд згідно списку.
+
+Тут є умовність бо є ще +2 кроки, та це нюанси. Основна ідея в тім, що ці кроки - це вектор на базі котрого можна створити свій аналог commando/execute, безпечний рівно настільки, наскільки потрібно в конкретному місці.
+
+Основний прецедент для безпеки - це небажання виставити приватну мутацію ~{:commando/mutation :MY_PRIVATE_ACTION}~ назовні для зовнішнього світу. Для цього в Commando є хуки котрі якраз бережуть нас саме від цієї проблеми.
+
+#+begin_src clojure
+  (require '[commando.utils :as commando-utils])
+
+  (def private-mutations #{:MY_PRIVATE_ACTION "MY_PRIVATE_ACTION"})
+
+  (commando/execute rest-api-registry instruction
+    {:hook-command-guard-outer-fn
+     (fn [status-map]
+       (commando-utils/hook-reject-commands-fn status-map
+         (fn [{:keys [command-type value]}]
+           ;; value - це сама команда, тобто мапа цілком,
+           ;; тож ім'я мутації дістаємо з неї (ключем або строкою - як прийшло)
+           (let [mutation-name (or (:commando/mutation value)
+                                   (get value "commando-mutation"))]
+             (when (and (= command-type :commando/mutation)
+                        (contains? private-mutations mutation-name))
+               {:message "Mutation is private, direct client access is not allowed"
+                :error   {:mutation mutation-name}})))))})
+
+  ;; RETURN =>
+  ;;   {:status :failed
+  ;;    :errors [{:message "Mutation is private, direct client access is not allowed"
+  ;;              :error {:mutation :MY_PRIVATE_ACTION}}]
+  ;;    ...}
+#+end_src
+
+Ми просто написали свій предикат під час виконання, тож після того, як крок (2) зі списку вище знайде всі команди, ми додатково перевіримо, чи відповідають вони вашому предикату (функція ~commando-utils/hook-reject-commands-fn~ біжить по знайденому списку). Важливо, що це відбувається /до/ кроку (5): жодна команда ще не виконалася, а ми вже бачимо увесь склад інструкції. Хук ~:hook-command-guard-outer-fn~ спрацьовує тільки на зовнішньому виклику ~execute~, а не на вкладених (їх породжують, наприклад, макроси) - деталі про ~inner~ та ~all~ є в ~README.md~ Commando. А далі уся відповідальність лежить на Вас самих.
+
+І найдешевший спосіб не мати цієї проблеми взагалі - не виставляти граф назовні: та сама порада вище, де Commando живе під звичайним роутом, а інструкцію збирає сервер.
+
+** Фреймворк. Версіонування. Політики. Документація.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/4/fmj.jpeg" width="400" alt="Framework" />
+</div>
+#+END_HTML
+
+За час досвіду роботи в різних компаніях я зрозумів, що механізми треба тримати чистими та простими. Нам не потрібно "спрощення" нам потрібна простота. Бо там, де простота - там завжди "краса з коробки".
+
+Щойно ви візьметеся писати код в Commando, усе буде здаватися легким, простим та з'явиться спокуса придумати каталог документації, чи замінити стандартні defmethod на самоописні wrap-макроси-фреймворки. Так. Це можна, це би певно був момент в котрому Командо з швейцараського ножа став би мачете. Але це /ваша/ ідея та можливість реалізації, обудови цього механізму. Суб'єктивна думка моя в тім, що можна жити і на defmethod сигнатурах, але реальна проблема відкриється для вас десь за місяці роботи. І це проблема Назв, Конвенцій.
+
+Ви починаєте безладно врапити усе в командо, стару систему чи придумати нову. У вас створюються мутації
+
+#+begin_src clojure
+(defmethod commands-builtin/command-mutation "create-user"                     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-v1"                  [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-googleauth"     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-googleauth-v2"  [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-facebookid"     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-v3"                  [_ params] ...)
+#+end_src
+
+ І зараз побачивши це Ви скажете мені: "І Де та твоя натуральність й чистота?! Макроси не помогли?! Зробив бардачок й пішов спати?!". Так.
+В архітектурах з великою динамікою є сильна проблема з ізоляцією цієї динаміки. Командо не диктує правил й якщо Ви не "парите" собі голову назвами та чистками - то розвести кошмар можна й в Командо. Менеджери чи тестери, коли будуть дивитися на великі Інструкції в логах виконання, будуть шукати інженерів. Тому конвенція - це вина Архітектора напряму. Щоб у вашому акваріумі жили Дискуси, вам потрібно багато ретельності. Неймінги в таких системах стають дуже й дуже важливими. Неймінги усього: ключів, назв мутацій. Щойно ваш акваріум чистий, туди вертаються QA, Менеджери й плавають у ньому з радістю та милують Ваше око (звертання до архітекторів ПЗ). І ви скажете, що тут повно викликів
+- Старий код.
+- Версіонування логіки (про це нижче).
+- Назви чомусь стали важливими! Ой вей, я не можу просто тримати змінні в ~VAR1~, ~x~, ~i~ ключах. Але це й правильно. Командо буде змушувати Вас бути чистими.
+
+ Тут ви повинні зловити головну ідею: раз усе просто то я повинен про цю простоту дбати. І в мене є для вас хороша відповідь, а радше простий патерн.
+
+#+begin_src clojure
+   (defmethod commands-builtin/command-mutation (policy/assert! "user.create-user.v1")
+     [_ params] ...)
+   (defmethod commands-builtin/command-mutation (policy/assert! "user.create-user.v2")
+     [_ params] ...)
+#+end_src
+
+ Погляньте, ми швидко написали функцію, котра просто кидає помилку, коли користувач робить недозволену назву. 
+ 
+#+begin_src clojure
+   (ns policy) 
+
+   (defn assert!
+     "Parse method and check if it acceptable for building policies"
+     [method-name]
+     (let [[method-group, method-action, method-version] (clojure.string/split method-name #"\.")]
+       (cond
+         (not (contains? #{"user", "workspaces"} method-group))
+         (throw (ex-info "Method group isn't allowed"
+                  {:method-name method-name}))
+
+         (not (contains? #{"create-user", "delete-user", "update-user"
+                           "create-workspace", "delete-workspace"} method-action))
+         (throw (ex-info "Method action isn't allowed"
+                  {:method-name method-name}))
+
+         (not (re-matches #"v1|v2" method-version))
+         (throw (ex-info "Only the v1 or v2 version may be available"
+                  {:method-name method-name}))
+
+         :else method-name)))
+#+end_src
+
+ Це і є відповідь на дрейфи по архітектурі. Коли архітектор буде робити рев'ю "в моменті" якогось МР, він скоріш не буде мати можливості вникати в 100% контексту. Це вимагає часу. Людей стає все більше, мурашник росте. Тож чому б не бути попереду проблеми на рев'ю, а не в точці перевірки, ми просто пишемо свою "метамову" для string назв, де просто пишемо базові парсери, котрі щось дозволяють чи котрі щось не дозволяють, спілкуючись при цьому з програмістом в тій самій екосистемі за допомогою Exception. Інший роботяга не зробить помилки в декларації назви, оскільки проект просто не буде компілюватися. А у архітектора створився /цілий/ окремий неймспейс, де він навіть зайнятий зможе контролювати як й куди буде повзти проект. Кожного разу, коли виникатиме проблема, бо програміст, створюючи собі мутацію та називаючи її ~"clients.add-one"~, отримає помилку, в помилці будуть вказівники або рекомендація звернутися до архітектора. Архітектор, дивлячись на Командо-інструкції, зможе пояснити, чому існує така рестрикція на те, що пробував зробити спеціаліст, або дати дозвіл на її розширення.
+
+ Цей патерн стає надпотужним та неочікуваним бонусом, котрий дає надзвичайну гнучкість та легкість розуміння системи архітекторами. Ба більше, тоді кожен розуміє архітектуру простіше, бо витрачає час на читання політик й документацій всередині них. А не на спробу з'їсти систему цілісно. Це надзвичайно потужний патерн, котрий каже чесно й відверто - фреймворку немає - це Ти фреймворк. Тоді система - це один великий мурашник, де усі мурашки знають, чим їм займатися, політики - це як феромони в таких системах.
+
+ Плануючи нові модулі, нові підмодулі, рішаючи будь-які інженерні проблеми Ми недозволяємо бізнесу робити з кодовою базою її темні справи з однієї сторони, та руйнувати код з іншої сторони.
+
+ Тут же закривається борг про версіонування, який я лишив у частині 2. Чесна відповідь: окремого механізму я не дам, бо його немає й, підозрюю, бути не може. Версія - це не технічна проблема, це питання дозволеності: чи можна ще кликати старе слово, чи вже ні. А дозволеність ми щойно навчилися описувати - політикою в імені (~user.create-user.v1~) і макросом із частини 3, який старе слово розкриває в нове. Обидва інструменти вже на столі. Усе, що понад це - предметне: як мігрувати збережені потоки, чи зберігати рецепт разом із результатом, чи лише його ім'я - залежить від Вашого домену настільки, що будь-який "патерн" тут був би вигадкою. Тож версіонування в Commando - це конвенція, а не фіча.
+
+ І чесно про межу: Commando поки не вміє показати самого себе. Немає способу спитати в системи "які слова в тобі є" й отримати словник як документ - реєстр знає, як виконати, але не вміє розповісти. Це не заперечення ідеї, це просто те, чого в бібліотеці ще немає. Тримати словник читабельним - поки що дисципліна, а не механізм.
+
+ Цю ідею можна тягнути далі і глибше. Головне вловити принцип для чого воно існує. Усе, що описано в цій частині, - про те, як Commando працює в ідеальному світі. Світ неідеальний, тож ми його регулюємо. Але зверніть увагу, на якому рівні тепер точиться суперечка: не "я не розумію, що робить твій модуль", а "ти назвав це не так, як я". Це вже не прірва, це редактура. Політики - інструмент саме для неї.
+
+** Commando в часи AI.
+
+Цей концепт й без того був хороший для комунікації
+- Інженер <-> QA
+- QA <-> QA
+- QA <-> Manager
+- Інженер <-> Інженер
+
+Він вирівнює усіх і робить когнітивне сприйняття систем простішим. І коли я кажу "простота", я не маю на увазі відмову від абстракцій та механік - навпаки. Це JSON-Lisp екзоскелет для коду, поверх якого можна вигадувати нові й нові механіки. Коли все - дані, це дешево.
+
+А де тут АІ? Якщо чесно, то усюди :). Менеджер, пишучи вам задачу, просто каже ~"візуалізуй мені мою задачу використовуючи семантику Commando Instruction та наявних інструкцій"~ і інженер отримує не просто тікет, а гіпотетичне рішення, котре треба буде просто підключити під клавішу на ~on-click~ з відсилкою на ~/commando~ ендпоїнт.
+Тож інженер це може проконтролювати або перевірити. Цикл "оновлення" чи додавання функціональностей в ширину стає дешевим і швидким.
+
+QA, котрий хоче мати тестову систему даних, може, звісно, попросити інженерів ввести дані скриптами SQL або запустити Playwright/Selenium автоматику, що усе викликає, та для чого, коли можна попросити AI згенерувати Інструкцію котра робить N1->N2->...N100 і curl-ом запхати це в платформу заразом. /Бо/ раз система пишеться на командах - назвімо це даними для тесту.
+
+... і далі й можна продовжувати.
+Тож так, це цілком добре, навіть краще, аніж ви уявляєте.
+
+** Висновки.
+
+ Commando перетворює вашу систему на Віртуальну Машину для бізнес-операцій - і це не метафора, а підсумок того, що ми зібрали по дорозі. Словник мутацій - це набір інструкцій. Макрос - спосіб визначити нове слово через наявні. Контекст навколо виконання - середовище, у якому інструкція працює. Звіт про виконання - трасування. Граматика імен - те, що не дає двом модулям зібратися в одну програму випадково. Жодну з цих речей ми не додавали спеціально: кожна з'явилася як відповідь на конкретну проблему. Але коли вони стоять поруч, видно, що вийшло. Просто замість байткоду тут бізнес-словник, а замість дизасемблера - той самий JSON, який відкриває менеджер.
+
+ Машину не позбавлену креативності та свобод. Машину, котра не обмежує вас у винаході своїх механізмів.
+
+ Цей концепт живий, робочий та простий. Він не поставить Вас у ситуацію, де саме знаряддя заганяє в кут і змушує вигадувати костиль: тут немає чого обходити - є інструкції й те, як Ви їх складаєте. Але простота інструмента не означає простоти рішення. Формат не спрощує систему - він її локалізує: складність нікуди не зникає, вона переїжджає з коду у словник, який хтось має вести. Графовий процесор не безкоштовний. Commando вміє зробити домовленість виконуваною - домовитися доведеться Вам.
+
+ Я не придумую на основі нього повноцінний каркас на усі випадки життя з власною філософією, а даю Вам самим бути вільними у концептах та ідеях та ніколи не чути скованість зі сторони коду. Ви створюєте сервіси, котрі говорять своєю мовою та діалектом, навчаючи розуміти її усіх доокола.
+
+-----
+
+/Текст: [[https://creativecommons.org/licenses/by/4.0/deed.uk][CC BY 4.0]] - вільно ділитися й адаптувати за умови вказання авторства./
+
+/Приклади коду в статті: [[https://opensource.org/license/mit][MIT]]./
+
+/Бібліотека Commando поширюється окремо під [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/
