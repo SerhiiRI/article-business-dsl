@@ -18,15 +18,25 @@ These articles explore why both the OOP establishment and the "hacker anarchy" f
 
 The original articles are written in Ukrainian and formatted as `.org` files for native GitHub rendering. 
 
+* 📁 **[english/](./english/)**
+  * [Part 1. The Problem. Why business and engineering speak different languages](./english/01_philosophy.org)
+  * [Part 2. The Solution. Your own language in a business reality](./english/02_solution.org)
+  * [Part 3. Commando. A format that executes](./english/03_commando.org)
+  * [Part 4. Patterns. When the format becomes a machine](./english/04_patterns.org)
 * 📁 **[ukrainian/](./ukrainian/)**
-  * [Part 1. The Problem. Why Business and Engineering Speak Different Languages](./ukrainian/01_philosophy.org)
-  * [Part 2. The Solution. A Custom Language in Business Reality](./ukrainian/02_solution.org)
-  * [Part 3. Commando. An Executable Format](./ukrainian/03_commando.org)
-  * [Part 4. Patterns. When the Format Becomes a Machine](./ukrainian/04_patterns.org)
+  * [Частина 1. Проблема. Чому бізнес та інженерія говорять різними мовами](./ukrainian/01_philosophy.org)
+  * [Частина 2. Рішення. Власна мова в реаліях бізнесу](./ukrainian/02_solution.org)
+  * [Частина 3. Commando. Формат, який виконується](./ukrainian/03_commando.org)
+  * [Частина 4. Патерни. Коли формат стає машиною](./ukrainian/04_patterns.org)
+* 📁 **[polish/](./polish/)**
+  * [Część 1. Problem. Dlaczego biznes i inżynieria mówią różnymi językami](./polish/01_philosophy.org)
+  * [Część 2. Rozwiązanie. Własny język w realiach biznesu](./polish/02_solution.org)
+  * [Część 3. Commando. Format, który się wykonuje](./polish/03_commando.org)
+  * [Część 4. Wzorce. Kiedy format staje się maszyną](./polish/04_patterns.org)
 
 ## Internationalization (i18n)
 
-Currently, the text is available in Ukrainian. I plan to translate the series into English and Polish, which will be added to respective directories (`english/`, `polish/`) in the future.
+The text is available in Ukrainian (the original), Polish and English. The Ukrainian version is the source of truth: if the translations ever diverge, it wins.
 
 ## The `commando` Library
 

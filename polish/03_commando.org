@@ -1,0 +1,333 @@
+* Część 3. Commando. Format, który się wykonuje
+
+ Druga część skończyła się listą długów i obietnicą, że są na nie odpowiedzi. Zanim je oddam, przyznam się jeszcze raz: to, co konstruowaliśmy razem na serwetce, ja konstruowałem nie od czystej kartki. Biblioteka, która wykonuje dokładnie ten format, istnieje, nazywa się commando i została napisana przeze mnie. Więc dalej będzie trochę autoreklamy — ale znacznie więcej będzie uczciwych granic tego, czego to podejście nie robi.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/3/agent_k.jpeg" width="500" alt="Agent K" />
+</div>
+#+END_HTML
+
+ Zacznijmy od przyjemnych rzeczy. Oto nasza instrukcja z końca poprzedniej części:
+
+#+begin_src js
+  {"step1":
+   {"process": "open_feature",
+    "input":   {"user_id": "user-1231241239",
+                "functionality": "feature_A"}},
+
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": {"reference": ["step1"]},
+                "functionality": "feature_A"}},
+
+   "step3":
+   {"process": "write_audit_record",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": {"reference": ["step1"]},
+                "functionality": "feature_A"}}}
+#+end_src
+
+ A oto ona sama, słowo w słowo, w formie, którą commando zje tak jak jest:
+
+#+begin_src js
+  {"step1":
+   {"commando-mutation": "open_feature",
+    "user_id":           "user-1231241239",
+    "functionality":     "feature_A"},
+
+   "step2":
+   {"commando-mutation": "send_email_if_denied",
+    "user_id":           "user-1231241239",
+    "feature_is_open":   {"commando-from": ["step1"]},
+    "functionality":     "feature_A"},
+
+   "step3":
+   {"commando-mutation": "write_audit_record",
+    "user_id":           "user-1231241239",
+    "feature_is_open":   {"commando-from": ["step1"]},
+    "functionality":     "feature_A"}}
+#+end_src
+
+ Dwie zmiany nazw i jedno uproszczenie. ~"process"~ stał się ~"commando-mutation"~, ~"reference"~ stał się ~"commando-from"~, a opakowanie ~"input"~ zniknęło zupełnie — bo sąsiednie klucze kroku i SĄ jego argumentami. To wszystko. Format, który wymyślaliśmy ręcznie, okazał się działającym kontraktem i nie trzeba go było pod nic naginać.
+
+ Pod każdym krokiem, jak się umawialiśmy, leży zwykła funkcja. Język jest tu nieistotny — instrukcja to JSON, jest neutralna językowo. Istotne jest to, że funkcja rejestruje się pod swoją biznesową nazwą, tą samą, którą widzi menedżer:
+
+#+begin_src clojure
+  (defmethod command-mutation "open_feature"
+    [_ {:strs [user_id functionality]}]
+    ...)
+#+end_src
+
+ A na wyjściu dostajemy nie wartość, a raport:
+
+#+begin_src js
+  {"status": "ok",
+   "instruction": {"step1": false,
+                   "step2": null,
+                   "step3": null}}
+#+end_src
+
+ Porównaj z redukcją, którą rozpisywaliśmy ręcznie w części 2. To ona właśnie jest, tylko zrobiona za nas.
+
+** Model mentalny
+
+ Cała biblioteka trzyma się na trzech słowach.
+
+ *Instrukcja* - mapa. Po prostu dane, nic szczególnego.
+
+ *Komenda* - wartość, którą ktoś rozpoznał w słowniku. Wszystko, czego nie rozpoznano, pozostaje zwykłymi danymi i spokojnie leży sobie dalej.
+
+ *Rejestr* - ten sam słownik. Wykaz opisów tego, co uważać za komendę: jak ją rozpoznać, jak sprawdzić, jak wykonać, od czego zależy.
+
+ I tu jest najważniejsze, dla czego ta część w ogóle istnieje. Rejestr to /argument/. Nie config, nie globalna stała, nie lista możliwości, którą ktoś zatwierdził w 2019 roku i pogrzebał. Przekazujesz go do wywołania razem z instrukcją, jak zwykłą wartość.
+
+ Co to znaczy praktycznie: commando nie jest DSL-em. To jest to, z czego robi się DSL-e. W Step Functions słownik jest ustalony — Amazon zdecydował, jakie bywają stany. W Airflow ustalony. W BPMN ustalony na tyle, że to już język ze specyfikacją na dziewięćset stron. Tu słownik określasz Ty, pod swój biznes, i składać się może dokładnie z tych słów, które Twoi menedżerowie realnie wypowiadają na głos.
+
+ To właśnie zasługuje na nazwę, którą wymyśliłem w poprzedniej części. Business-Data-DSL to nie „język dla biznesu”. To konstruktor słowników pod konkretny biznes.
+
+ Wynika z tego właściwość, którą warto zapamiętać, bo wróci w części 4: /krok, którego nie ma w słowniku, to nie błąd, to po prostu dane/. Tak i będzie leżał w wyniku nietknięty. Początkowo to irytuje, potem dociera, że to właśnie jest granica dozwolonego: to, czego nie ma w słowniku, nie wykona się nigdy i pod żadnymi warunkami.
+
+** Błędy
+
+ Przejdźmy od razu do naszego przykładu: ~"step1"~ się odpracował, ~"step2"~ padł — co ze stanem systemu?
+
+ Uczciwa odpowiedź: commando nie robi samonaprawy, żadnego revertu (wycofania/undo) ani kompensacji wyniku wprowadzonych zmian. W ogóle. I to jest słuszne. To nie jest zadanie Commando. To pytanie do Twojego systemu. Tak samo, jak to, czy god-function w Pythonie zrobi revert w momencie, gdy rzuci Exception. Odpowiedź jest retoryczna.
+
+ Wykonanie nigdy nie rzuca Exception. Zawsze zwraca raport (status-map -> klucz :errors), w którym napisano ~"niepowodzenie"~, leży błąd z nazwą kroku i jego parametrami, a w instrukcji — mapa obliczona dokładnie na tyle, na ile zdążyła. Czyli zawsze dokładnie wiesz, dokąd doszło. To nie jest „nic”, to sam benefit, jeśli umie się z tego korzystać. W god-funkcji o problemie dowiesz się tylko ze stack trace'u, ale możliwe, że bez szczegółów. Tutaj jesteśmy w stanie dostać retrospekcję problemu.
+
+ Nasz przykład: list poszedł, audyt się nie zapisał. Co tu wycofywać? List? Już go przeczytali. Żadna transakcja, żaden framework nie umie rozesłać listu z powrotem. Ale to jest problem wykonania w runtime, z tym i w kodzie trudno sobie poradzić.
+
+ A zatem kwestia obsługi błędów i kompensacji żyje poziom niżej — tam, gdzie architektura użycia (Twoja usługa ze swoją konfiguracją) decyduje, jak chce to obsługiwać. Najprostszy i najczęstszy sposób (jeśli chodzi o zmiany w bazie danych): instrukcja wykonuje się wewnątrz jednej transakcji. Sto komend, jedna transakcja, jakiekolwiek niepowodzenie — wycofanie wszystkiego. Ładnie i elegancko. To decyzja implementacyjna, a nie formatu, i właśnie dlatego jest Twoja, a nie moja, a zrealizować to można na wiele sposobów. Kompensacja to nie fakt infrastrukturalny. To fakt biznesowy. A jeśli jest faktem biznesowym, to w naszym świecie ma mieć nazwę i miejsce w łańcuchu: ~send_apology_email~, ~revoke_audit_record~, ~mark_request_failed~. Nie mechanizm pod maską, o którym menedżer nigdy się nie dowie, a jeszcze jeden krok, który on widzi i o którym może powiedzieć „tak, właśnie tego chcemy”.
+
+ Znowu opieramy się o tę samą zasadę: kompozycja, a nie konstrukcje sterujące. Kompensacja to tutaj nie try/catch wokół grafu. To swego rodzaju przedłużenie grafu.
+
+** Kontekst
+
+ Drugi problem/pytanie, którego świadomie nie ruszałem w części 2, najłatwiej psuje wszystko, co próbujemy stworzyć.
+
+ Sytuacja jest taka. Krokom prawie zawsze potrzeba czegoś, czego w kontrakcie biznesowym nie ma i być nie powinno: kto jest teraz zalogowany, jaki to tenant, jakie połączenie z bazą, jaka jest bieżąca data, z jakimi uprawnieniami przyszło żądanie. Pokusa jest oczywista — położyć to w instrukcji. Jeszcze jeden klucz, co to komu szkodzi.
+
+ *Nie rób tego.* Oto dlaczego.
+
+ Gdy tylko ~session_id~ znajdzie się w kontrakcie, dzieją się dwie rzeczy naraz. Pierwsza: menedżer musi teraz o nim wiedzieć, a nie musi — to nie fakt biznesowy, to detal systemowy, i w jego głowie miejsca na sesję być nie powinno — to jest coś, co nie poprawi „języka” systemu, a będzie balastem w opisach i dokumentacji. Druga jest gorsza: jeśli kontrakt przychodzi od klienta, to klient teraz tę wartość /ustala/. Właśnie dałeś przeglądarce prawo poinformować serwer, kim ona jest.
+
+ Właściwe miejsce dla takich rzeczy jest wokół wykonania, a nie wewnątrz opisu. W świecie lispu robi się to zmienną dynamiczną:
+
+#+begin_src clojure
+  (binding
+      [ ;; user-id pobrany z session-storage, na przykład
+       *context* {:user_id 1231231233
+                  :tenant "krakow"
+                  :db-connector (mysqldb)}]
+    (commando/execute
+      [commands/command-mutation-spec]
+      {"step1"
+       {"commando-mutation" "open_feature",
+        "functionality"     "feature_A"}}))
+
+  (defmethod command-mutation "open_feature"
+    [_ {:strs [functionality]}]
+    (jdbc/execute (get *context* :db-connector)
+      ["SELECT * FROM user WHERE user_id = ?"
+       (get *context* :user_id)]))
+#+end_src
+
+ Krok ~("commando-mutation": "open_feature")~, któremu to potrzebne, sam sięga po to od środka. W kontrakcie — ani śladu. W innych ekosystemach nazywa się to inaczej: request scope, thread local, ambient context — ale sedno jest to samo. System nosi swoje przy sobie i nie wykłada tego na stół negocjacyjny.
+
+ Zasada, którą powiesiłbym na ścianie: /w kontrakcie mieszka to, czego właścicielem jest biznes. Wszystko, czego właścicielem jest system, zostaje w systemie./
+
+ I od razu zdejmę pytanie, które się nasuwa: a ~user_id~ w naszym przykładzie, on też przecież jest podobny do kontekstu i może nim być — dlaczego leży prosto w kroku? Po pierwsze: demonstracyjnie. Po drugie, w tym przykładzie ~user_id~ odpowiada tu na pytanie „komu otwieramy ficzer”, i to jest decyzja biznesu. A „kto nacisnął przycisk” to fakt systemowy o żądaniu. Mogą się nawet pokrywać wartością i mimo to pozostawać różne z natury. Pierwsze menedżer nazywa na głos. Drugiego nawet nie wspomina — i słusznie robi. Jeśli nie jest potrzebne? Chowamy w kontekst.
+
+** Debug
+
+ Trzeci problem: czym jest stack trace w procesorze grafowym.
+
+ Odpowiedź trochę bezczelna: stack trace'u tu nie ma i nie jest tu potrzebny.
+
+ Pomyśl, czym jest stack trace w ogóle. To rekonstrukcja drogi, którą przeszła maszyna, zrobiona post factum — bo sama maszyna tej drogi nigdzie nie zapisała. Odtwarzamy ją z resztek stosu, jak śledczy po szczątkach.
+
+ Tutaj nie ma czego odtwarzać. Droga jest zapisana zanim ją przeszedł. Wykonawca wie, jakie kroki znalazł, kto od kogo zależy, w jakiej kolejności pójdzie i co każdy zwrócił — i to wszystko leży w raporcie (Commando status-map) jako zwykłe dane. Dokładne nazwy kluczy są w dokumentacji biblioteki i w artykule nie ma na nie miejsca. Ważny jest tu nie wykaz, a konsekwencja.
+
+ A konsekwencja jest taka: /printer piszesz sobie sam/. To nie jest ~"linia 412 w executor.py"~. To jest ~"krok step2, proces send_email_if_denied, parametr feature_is_open przyszedł ze step1 i równa się false"~. Możesz to wydrukować tabelą, drzewem, grafem, kolorami, po polsku — jak tylko chcesz, bo to są dane, a nie tekst sklejony przez kogoś przed Tobą i na zawsze.
+
+ Ale najlepsze jest tu co innego, i to moja ulubiona właściwość całego podejścia. /Plan wykonania można obejrzeć, nie wykonując niczego./ Przed wykonaniem możemy „sparsować” nasz „Step-Skrypt” (w Commando nazywamy to Instrukcją), by zobaczyć, czy kroki będą wykonywane we właściwej kolejności (bo to DAG, a nie lista posortowana po nazwach ~step1~, ~step2~ — możemy nazywać choćby w odwrotnej kolejności ~"z"~, ~"y"~, ~"x"~. DAG i tak zbuduje poprawną sekwencję)
+
+ Sam executor też jest urządzony jak dane: to sekwencja faz — zbuduj słownik, znajdź komendy, zbuduj graf, posortuj, wykonaj. Nic nie stoi na przeszkodzie, by zatrzymać się na przedostatniej fazie, przyjrzeć się kolejności, w jakiej wszystko pójdzie, upewnić się, że nikt nikogo nie wyprzedza — i dopiero wtedy uruchomić. Albo nie uruchamiać. To dry-run, którego nikt specjalnie nie robił. Wypadł jako efekt uboczny tej samej decyzji: jeśli wszystko jest danymi, to i plan jest danymi. I to jest chyba najlepsza ilustracja tego, po co w ogóle zaczęliśmy całą tę historię z formatem (ale to również bardziej o samej implementacji Commando).
+
+** Makra i Kompozyty
+
+ Makra są ważne nie tym, jak je robić, a tym, żeby rozumieć naturę ich istnienia.
+
+ Biznes się powtarza. To nie jest jego wada, to jego natura. Te same trzy kroki stoją przed pięcioma różnymi zakończeniami, a jutro będzie szóste. Znajdź klienta, sprawdź limit, zarezerwuj kwotę — a dalej albo płatność, albo raty, albo odmowa, albo jeszcze coś, czego na razie nie znamy.
+
+ W naszym formacie wygląda to jak kopiuj-wklej. ~N1 -> N2 -> N3 -> A1~. ~N1 -> N2 -> N3 -> D3~. I tak dwadzieścia razy, w dwudziestu zapisanych przepływach.
+
+ Normalna reakcja inżyniera: napisać funkcję, która robi wszystkie trzy. Czyli nowy krok ~N123~. I tu jest pułapka, w którą wpadają wszyscy. Teraz w bibliotece leżą ~N1~, ~N2~, ~N3~ /i/ ~N123~, cztery miejsca zamiast trzech, i żadne z nich nie jest źródłem prawdy. Za pół roku ktoś doda ~N132~, bo potrzebował w innej kolejności. To jest replikacja i mnoży się szybciej, niż zdąży się ją sprzątać.
+
+ Makro rozwiązuje to inaczej. Makro to krok, który nie wykonuje pracy, a /rozwija się w podinstrukcję/:
+
+#+begin_example
+  NMacro := N1 -> N2 -> N3
+#+end_example
+
+ Nie kopia. Definicja. W łańcuchu stoi jedna nazwa, a w momencie wykonania na jej miejscu rozwija się ten sam graf z trzech kroków — tych samych, prawdziwych, które nigdzie się nie podziały.
+
+ Teraz o konsekwencjach, bo właśnie one są tu cenne.
+
+ /Pierwsza: abstrakcję można podnieść wcześniej, niż uporamy się z wnętrznościami./ Widzisz, że łańcuch się powtarza — i ogłaszasz go na głos dzisiaj. Nie po refaktoringu, nie po tym, jak N1 wreszcie stanie się przyzwoity. Właśnie teraz, z tymi krzywymi kawałkami, które są. One nadal są w środku, nadal działają, nadal są jawne. Właśnie okazało się, że miałeś rację co do łańcucha, nie mając racji co do liści — i nic Ci za to nie było.
+
+ /Druga: dług techniczny przestaje być pilny./ N1 jest zły? Dobrze. Kontrakt NMacro o N1 nie wspomina — wspomina o tym, co wchodzi do łańcucha i co z niego wychodzi. Zatem N1 można zamienić na N1*, albo zlać N1+N2 w jedno P2, w tym momencie, w którym Ci wygodnie, a nie kiedy się pali. Na zewnątrz nie drgnie nic. Dług techniczny z katastrofy zamienia się w punkt w backlogu i, szczerze mówiąc, to najwięcej, na co dług techniczny zasługuje.
+
+ /Trzecia, i najbardziej niedoceniana: makro jest przezroczyste./ Zwykła funkcja-opakowanie to czarna skrzynka: żeby dowiedzieć się, z czego się składa, trzeba iść czytać kod. Makro rozwija się w dane. Można je rozwinąć i zobaczyć ten sam graf, te same trzy nazwy. Abstrakcja tutaj nie ukrywa — ona /nazywa/. To są różne czynności, a różnica między nimi to cała różnica między dokumentacją, która się starzeje, a dokumentacją, która nie umie kłamać.
+
+ /Czwarta: deprecjacja przeprowadza się z kodu do zarządzania./ Kiedy P2 jest gotowe, nie wyrzucasz N1 i N2 — ogłaszasz, że na zewnątrz nie są już wspierane. To komunikat do ludzi, a nie flaga kompilatora. I jest wykonywalny: żeby dowiedzieć się, kto jeszcze z nich korzysta, nie trzeba grepować kodu — trzeba spojrzeć w zapisane przepływy. Wszystkie są przed Tobą, w tym samym formacie, który i tak czytasz.
+
+ Teraz wróćmy do naszego przykładu, bo na nim widać to najlepiej.
+
+ Trzy kroki, które z takim trudem wyciągnęliśmy z god-funkcji, okazały się chodliwe. Otworzyć ficzer, powiadomić o odmowie, zapisać audyt — ten łańcuch stoi teraz przed dziesiątkiem różnych zakończeń, bo ficzerów mamy dużo, a reguły dostępu są takie same. Zatem ogłaszamy go słowem:
+
+#+begin_src js
+  {"step1":
+   {"commando-macro": "grant_feature_access",
+    "user_id":        "user-1231241239",
+    "functionality":  "feature_A"}}
+#+end_src
+
+ A samo słowo jest zdefiniowane przez już istniejące:
+
+#+begin_src js
+  {"open_feature":
+   {"commando-mutation": "open_feature",
+    "user_id":           "user-1231241239",
+    "functionality":     "feature_A"},
+
+   "send_email_if_denied":
+   {"commando-mutation": "send_email_if_denied",
+    "user_id":           "user-1231241239",
+    "feature_is_open":   {"commando-from": ["open_feature"]},
+    "functionality":     "feature_A"},
+
+   "write_audit_record":
+   {"commando-mutation": "write_audit_record",
+    "user_id":           "user-1231241239",
+    "feature_is_open":   {"commando-from": ["open_feature"]},
+    "functionality":     "feature_A"}}
+#+end_src
+
+ Nic nie zostało przepisane. Te same trzy kroki, ten sam graf — po prostu ma teraz nazwę.
+
+ A teraz najciekawsze. Po pół roku okazuje się, że list i audyt zawsze idą razem i trzymanie ich osobno nie ma sensu: oba chcą tego samego wyniku, oba piszą do jednej usługi, a połowa błędów bierze się u nas właśnie stąd, że ktoś postawił jedno bez drugiego. Zlewamy je w jeden krok. Poprawiamy /jedno miejsce/ — definicję słowa:
+
+#+begin_src js
+  {"open_feature":
+   {"commando-mutation": "open_feature",
+    "user_id":           "user-1231241239",
+    "functionality":     "feature_A"},
+
+   "notify_and_audit":
+   {"commando-mutation": "notify_and_audit",
+    "user_id":           "user-1231241239",
+    "feature_is_open":   {"commando-from": ["open_feature"]},
+    "functionality":     "feature_A"}}
+#+end_src
+
+ A teraz policz, ile zapisanych instrukcji biznesowych trzeba było ruszyć. Ani jednej. Wszędzie, gdzie stało ~"grant_feature_access"~, tak i stoi ~"grant_feature_access"~ — a dwa kroki w środku stały się jednym. Menedżer, który składał te przepływy, nawet się nie dowie, że coś się stało, bo z jego strony nie stało się nic: słowo znaczy to samo, co znaczyło.
+
+ A ~"send_email_if_denied"~ oraz ~"write_audit_record"~ nigdzie nie zniknęły — nadal są w słowniku i gdzieś w starych przepływach ktoś jeszcze korzysta z nich wprost. Zatem następny ruch nie jest techniczny, a organizacyjny: ogłosić, że na zewnątrz te dwa słowa nie są już wspierane, i zobaczyć, kto się jeszcze do nich odwołuje.
+
+
+ *Dlaczego to ważne?* Dlaczego to kolejny benefit, o którym warto było opowiedzieć w pierwszych dwóch częściach. Dlatego, że to właśnie makra zapewniają najbardziej naturalną ewolucję wielkich enterprise'ów, gdzie jeśli już zaczniemy partaczyć, to nie warunkami w kodzie, nie zaczniemy „truć” systemu, zszywając rzecz A i B, które nawet obok siebie nie stoją. Szkodzimy warstwie procesów, zrozumiałej dla menedżerów, która nie będzie miała zbyt dużego wpływu na kod serwerowy. Makro to /tani/ sposób, by zrealizować błękitne fantazje projektantów tu i /już/ bez strachu, że w pośpiechu narzucimy śmieci do kodu serwerowego. To naturalna, przyrodzona ewolucja logiki, gdzie system Cię nie powstrzymuje, a mówi „tak, rób! Niczego nie zepsujesz”.
+
+ Najpierw masz zestaw drobnych akcji. Potem — słownik z kilkudziesięciu słów. Potem — słownik, w którym część słów jest zdefiniowana przez inne słowa tego samego słownika. Język, który rośnie w górę, pozostając przy tym danymi, które widać na wskroś, zapewniając wszystko na odpowiedzialnym poziomie opisu procesów.
+
+ Gdy tylko zespół dochodzi do tego etapu, gdzie trzeba pisać makro, dzieje się rzecz, dla której to wszystko piszę: /prototypowanie logiki biznesowej przestaje być programowaniem/. Nowy proces składa się z istniejących słów w kilka minut, a nie w sprint. Jeśli potrzebnego słowa nie ma — dodaje się jedno, małe, z nazwą. A nie pisze się trzeci agregat obok dwóch istniejących, po czym zespół przez pół roku nie może sobie przypomnieć, który z trzech jest poprawny.
+
+** Dlaczego wciąż nie ma tu if
+
+ Każdy, kto widzi ten format po raz pierwszy, próbuje dodać do niego warunek.
+
+ Rozumiem, skąd to ciągnie. W kodzie warunki to miejsce, /gdzie mieszka logika/. Człowiek, który dziesięć lat pisał if, patrzy na graf i widzi dziurę tam, gdzie miał narzędzie. Wydaje się, że z formatem coś jest nie tak.
+
+ Z formatem wszystko jest tak. Dziura jest tu celowa.
+
+ Przyczyna jest prosta: predykat w komendach (krokach) to predykat, o którym musi teraz myśleć menedżer. A on w 100% pomyśli o nim źle, bo nie wie, co jest w środku kroku. Zobaczy „jeśli dostęp jest zabroniony” i zdecyduje, że rozumie, jak sprawdza się dostęp. Nie rozumie. I to jest normalne — nie musi.
+
+ Poza tym ten if, którego chce Ci się napisać, prawie zawsze jest już czyimś faktem biznesowym z nazwą. ~send_email_if_denied~. A jeśli nazwa wychodzi koślawa i nie udaje się jej sformułować — to nie sygnał, że formatowi brakuje if. To sygnał, że biznes jeszcze nie zdecydował, czym jest ten krok. Koślawa nazwa to najtańsza diagnostyka nieprzemyślanego wymagania. Ale to również jest normalne. Po prostu opisujemy kroki, ich współzależności, nie chcemy myśleć „a co jeśli”, my to deklarujemy jawnie.
+
+ Uczciwe pęknięcie jest tu jedno i pokażę je. Czasami kolejność jest faktem biznesowym, za którym nie płyną żadne dane. „Audyt piszemy dopiero po tym, jak list poszedł” — nie dlatego, że audytowi potrzebny jest wynik listu, a dlatego, że taka jest reguła. Konstrukcji sterujących w formacie nie ma, więc wyrazić to można jedynym sposobem: ogłosić zależność, z której wartości się nie korzysta. Fałszywa zależność. Nieładne, przyznaję.
+
+ Wygląda tak:
+
+#+begin_src js
+{"step1":
+ {"commando-mutation": "open_feature",
+  ...},
+
+ "step2":
+ {"commando-mutation": "send_email_if_denied",
+  ...},
+
+ "step3":
+ {"commando-mutation": "write_audit_record",
+  "user_id":           "user-1231241239",
+  "functionality":     "feature_A",
+  "__dummy_key_1":    {"commando-from": ["step1"]},
+  "__dummy_key_2"     {"commando-from": ["step2"]}}}
+#+end_src
+
+ ~write_audit_record~ w wartość ~__dummy_key_2~ w ogóle nie zagląda. Ona jest tam nie po to, by ją czytano, a po to, by step3 nie zaczął się wcześniej niż step2.
+
+ Ale spójrz, co się stało nawet w tym wyjątku. Wymaganie znalazło sposób, by wyrazić się /jako zależność/ — czyli w tych samych pojęciach, co wszystko inne. Format nie wyhodował sobie nowej konstrukcji pod przypadek szczególny. Ugiął się, a nie rozrósł.
+
+** Dlaczego to jest przyszłość
+
+ Teraz zbierzmy wszystko do kupy, bo to ten punkt, dla którego pisały się pierwsze dwie części.
+
+ Nie zbudowaliśmy narzędzia. Narzędzi w tej niszy, jak uczciwie wyliczyłem w części 2, są dziesiątki. Zbudowaliśmy /miejsce, w którym odbywa się rozmowa/.
+
+ Przypomnij sobie przepaść z części 1. Menedżer i inżynier żyją w różnych językach, a wszystkie próby naprawy tego przez trzydzieści lat sprowadzały się do jednego: nauczyć jedną ze stron mówić językiem drugiej. User story uczyły biznes formułować. UML uczył inżynierów rysować. Oba kierunki poległy, bo żaden z nich nie stworzył przedmiotu, na który obie strony mogą /pokazać palcem/.
+
+ Tutaj taki przedmiot jest. To lista kroków. Menedżer nie uczy się programować — uczy się czytać nazwy i zależności, a to potrafi każdy, kto kiedykolwiek układał plan podróży. Inżynier nie uczy się mówić biznesem — uczy się nadawać swoim funkcjom nazwy, za które nie jest mu wstyd. Semantic Gap nie zamyka się tym, że ktoś przeszedł na cudzą stronę. Zamyka się tym, że pośrodku pojawił się obiekt, jednakowo czytelny z obu stron.
+
+ A teraz o AI, bo w części 1 zostawiłem to otwarte. Mówiłem, że AI nie stało się trzecim uczestnikiem rozmowy — jedynie wzmocniło jednego z dwóch. Nie miało gdzie usiąść. Rozmowa odbywała się między człowiekiem, który mówi słowami, a człowiekiem, który pisze kod, a pośrodku leżała próżnia wypełniona confluence'em.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/3/venne_code.png" width="400" alt="Venn Diagram" />
+</div>
+#+END_HTML
+
+ Dajcie tej rozmowie stół — kontrakt, który jest danymi; słownik, który można wyliczyć; kroki, które opisują same siebie — i trzecie krzesło pojawi się samo. Nie dlatego, że model zmądrzał. Dlatego, że pojawił się przedmiot, na który ona też może pokazać palcem. To zresztą jest dokładnie tym, czym jest MCP: serwer oddaje modelowi wykaz tools z opisem wejść i wyjść, a model komponuje z nich łańcuch. Ten sam wzorzec, tylko z drugiej strony stołu. Różnica polega jedynie na tym, że MCP złożono dla maszyny, a to, o czym ja piszę — dla menedżera-inżyniera, inżyniera-inżyniera. Format przy tym wyszedł ten sam, i to nie jest zbieg okoliczności.
+
+ Dlatego moja subiektywna opinia pozostaje taka, jaka była: to przyszły kontrakt. Nie dlatego, że jest mądry — jest właśnie głupi i prosty, w tym cała rzecz. A dlatego, że jest jedynym, na który jednocześnie mogą patrzeć menedżer, inżynier i model, i widzieć to samo. Być precyzyjnym. Prawo Conwaya będzie tu rezonować dla wszystkich i od razu.
+
+ To podejście nie zmniejsza złożoności i nie działa od wejścia. Podatki pozostają skomplikowane, ustalanie cen pozostaje skomplikowane, reguły dostępu pozostają zagmatwane, prawo, normy, logika, wymagania klientów, wszystkie domeny świata — i wszystkie one jak siedziały, tak siedzą w wielkich ciężkich systemach z milionami warunków. Ale my to zmieniliśmy i z mojego doświadczenia to działa, i działa wyjątkowo dobrze. /Złożoność przestała się rozlewać/. Jest zamknięta w kroku, który ma nazwę, sygnaturę i miejsce w łańcuchu — zamiast mieszkać w god-funkcji razem z toną logiki warunkowej i reakcji na tak zwane feature flagi. Cały system żyje w momencie definiowania logiki.
+
+ Format nie upraszcza. Format /lokalizuje i nadaje standard/. A kosztuje to dokładnie tyle, ile kosztuje skłonność Twojej złożoności do rozpełzania się. Tam, gdzie reguł biznesowych jest mało i nie zmieniały się od 2016 roku, procesor grafowy to zwyczajna zachcianka refaktoryzacyjna — nie bierz się za to. Zrobi system wizualnie i dokumentacyjnie czystszym, ale tylko tyle. Tam, gdzie wymagania przychodzą co tydzień od różnych ludzi i każde trzeba komuś wytłumaczyć — zwraca się wszystko i od razu, a jeszcze czas projektowania i realizacji skraca się od góry. Zwłaszcza jeśli świat otoczenia — Testerzy, Menedżerowie — porozumiewa się naszym językiem, a nie ich.
+
+ Dwa problemy świadomie tu, w tym artykule, nie zamknąłem: bezpieczeństwo i wersjonowanie. Nie dlatego, że zapomniałem, a dlatego, że na nie nie może odpowiedzieć żadna biblioteka. Pierwsze zależy od tego, komu w Twoim systemie co wolno. Drugie — od tego, jak postępujesz z tym, co już zapisane. To odpowiedzialność projektu, a nie formatu, i właśnie o niej będzie następny artykuł.
+
+ Powiem jedynie, czym się to okazuje na końcu. Jeśli wszystko zrobić poprawnie, dostajesz nie bibliotekę i nie format. Dostajesz niewielką maszynę wirtualną, która zamiast bajtkodu ma słownik biznesowy.
+
+** Referencje do części 3
+
+- [[https://github.com/funkcjonariusze/commando][commando (GitHub)]] / [[https://clojars.org/org.clojars.funkcjonariusze/commando][Clojars]]
+- [[https://clojure.org/reference/vars][Clojure - Vars and dynamic binding]]
+- [[https://en.wikipedia.org/wiki/Macro_(computer_science)][Macro (computer science)]]
+- [[https://en.wikipedia.org/wiki/Greenspun%27s_tenth_rule][Greenspun's tenth rule]]
+- [[https://en.wikipedia.org/wiki/ACID][ACID / transakcje]]
+- [[https://github.com/plumatic/plumbing][Plumbing Graph]]
+- [[https://github.com/aroemers/rmap][rmap]]
+
+
+-----
+
+/Tekst: [[https://creativecommons.org/licenses/by/4.0/deed.pl][CC BY 4.0]] - można swobodnie dzielić się i adaptować pod warunkiem wskazania autorstwa./
+
+/Przykłady kodu w artykule: [[https://opensource.org/license/mit][MIT]]./
+
+/Biblioteka Commando jest rozpowszechniana osobno na [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/

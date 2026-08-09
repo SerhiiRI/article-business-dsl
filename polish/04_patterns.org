@@ -1,0 +1,516 @@
+* Część 4. Wzorce. Kiedy format staje się maszyną
+
+Ta część będzie właśnie o tym, jak wszystko powyższe stosować w praktyce, ma ona wygaszać inżynierskie pytania o implementację. Ale trzeba rozumieć, że moje przedstawienie nie jest architekturą ostateczną, ponieważ już od dwóch lat aktywnie badam problemy i piszę rozwiązania z użyciem Commando w jego absolutnej formie — wszystko, co tu wspomniane, to wzorce użycia, które pozwalają produktowi funkcjonować.
+
+Jest w tym pewna ironia, bo kilka razy myślałem o napisaniu Frameworku na bazie Commando, ale to byłoby złe. Commando to plastelina i można nią lepić swój system na wierzchu dowolnych innych systemów, i to działa. Proponuję poruszać się od problemu do problemu, korzystając z metod wyprowadzonych przez nas w poprzednich częściach.
+
+Krótkie przypomnienie słowniczka terminów
+
+ *Instrukcja* - jeden wielki obiekt typu JSON-shape opisany w dowolnej kolejności i o dowolnej głębokości.
+
+ *Komenda* - wartość, którą ktoś rozpoznał w słowniku. Wszystko, czego nie rozpoznano, pozostaje zwykłymi danymi i spokojnie leży sobie dalej.
+
+ *Rejestr* - ten sam słownik. Wykaz opisów tego, co uważać za komendę: jak ją rozpoznać, jak sprawdzić, jak wykonać, od czego zależy.
+
+** Jak wprowadzić Commando do systemu
+
+Ta biblioteka jest wyjątkowo kompaktowa i czysta w swojej istocie, ma jedną zależność (metosin/malli), a także minimum wystawionego na zewnątrz API — faktycznie jedną funkcję, która uruchamia parsowanie i wykonanie (execute/wykonawca). Przejdź do ~README.md~ i poczytaj o krokach instalacji https://github.com/funkcjonariusze/commando
+
+*(1) Wprowadzamy pakiet do systemu*
+#+begin_src bash
+  {org.clojars.funkcjonariusze/commando {:mvn/version "1.2.0"}}
+#+end_src
+
+*(2) Używamy*
+#+begin_src clojure
+  (require '[commando.core :as commando])
+  (require '[commando.commands.builtin :as commands-builtin])
+
+  (commando/execute
+    [commands-builtin/command-from-spec]
+    {"1" 1
+     "2" {:commando/from ["1"]}
+     "3" {:commando/from ["2"]}})
+
+  ;; RETURN =>
+  ;;   {:instruction {"1" 1, "2" 1, "3" 1}
+  ;;    :status :ok
+  ;;    :errors []
+  ;;    :warnings []
+  ;;    :successes [{:message "All commands executed successfully"}]}
+
+  ;; JSON example
+  (commando/execute
+    [commands-builtin/command-from-spec]
+    (clojure.data.json/read
+      "{\"1\": 1
+        \"2\": {\"commando-from\": [\"1\"]}
+        \"3\": {\"commando-from\": [\"2\"]}}"))
+
+  ;; RETURN =>
+  ;;   {:instruction {"1" 1, "2" 1, "3" 1} ...}
+#+end_src
+
+ A dalej: „dokąd z tym” — to rozwiązanie osobnego problemu tego, jak chcesz tego użyć, i specyfiki domeny. Część z „pomysłów” użycia omówimy w ramach kolejnych problemów. Niemniej dla poglądowości zamiany klasycznego REST na commando „zaszczepimy” commando jak w przykładach powyżej do wymyślonego projektu z ekosystemą Clojure. Klasycznej usługi webowej.
+
+ Dla uczciwości: w repozytorium biblioteki jest wystarczająca liczba [[https://github.com/funkcjonariusze/commando/tree/main/examples][przykładów]], by móc dodać commando do Twojego systemu.
+
+#+begin_src clojure
+  (ns myapp.system)
+
+  ;; Kontekst systemu. Żyje WOKÓŁ wykonania, a nie wewnątrz instrukcji.
+  ;; Ta sama zasada z części 3: to, czego właścicielem jest biznes,
+  ;; oraz wszystko, czego właścicielem jest system, zostaje w systemie.
+  (def ^:dynamic *system-context* nil)
+
+  (ns myapp.web
+    (:require
+     [commando.core             :as commando]
+     [commando.commands.builtin :as commands-builtin]
+     [myapp.db                  :as db]
+     [myapp.mailer              :as mailer]
+     [myapp.system              :refer [*system-context*]]
+     [ring.adapter.jetty        :as jetty]
+     [ring.middleware.json      :as ring-json]))
+
+  ;; Rejestr to granica dozwolonego. Czego tu nie ma, tego nie istnieje:
+  ;; klient może przysłać cokolwiek, ale wykona się tylko to,
+  ;; co słownik rozpoznał. Reszta pozostanie danymi.
+  (def rest-api-registry
+    (commando/registry-create
+      [commands-builtin/command-from-spec
+       ;; ^-- żeby parser rozumiał :commando/from / "commando-from"
+       commands-builtin/command-mutation-spec
+       ;; ^-- żeby parser rozumiał :commando/mutation / "commando-mutation"
+       ]))
+
+  (defn commando-handler [request]
+    ;; wrap-json-body już zamienił ciało żądania na mapę z kluczami TEKSTOWYMI,
+    ;; czyli dokładnie w tę formę, którą commando je tak jak jest: {"commando-mutation" ...}
+    (if-let [instruction (not-empty (:body request))]
+      (let [result
+            (binding [*system-context*
+                      {:db      (db/connection)
+                       :smtp    (mailer/smtp)
+                       ;; tych dwóch rzeczy klient nie ustala i nigdy ich nie zobaczy
+                       :user-id (get-in request [:session :user-id])
+                       :tenant  (get-in request [:session :tenant])}]
+              (commando/execute rest-api-registry instruction))]
+        {:status (if (commando/ok? result) 200 500)
+         :body   (select-keys result [:status :instruction :errors :warnings])})
+      {:status 400
+       :body   {:status :failed
+                :errors [{:message "Instruction is empty"}]}}))
+
+  (def app
+    (-> commando-handler
+      ring-json/wrap-json-body
+      ring-json/wrap-json-response))
+
+  (defonce server (jetty/run-jetty #'app {:port 8080 :join? false}))
+#+end_src
+
+Sprawdzamy, czy nasza usługa dobrze się złożyła. Dopóki nie dodajemy żadnej domeny, commando działa zgodnie ze swoją istotą.
+
+#+begin_src bash
+  curl -s -X POST http://localhost:8080/ \
+       -H 'Content-Type: application/json' \
+       -d '{"1": 1,
+            "2": {"commando-from": ["1"]},
+            "3": {"commando-from": ["2"]}}'
+
+  # {"status": "ok",
+  #  "instruction": {"1": 1, "2": 1, "3": 1},
+  #  "errors": [],
+  #  "warnings": []}
+#+end_src
+
+Albo jeśli chcesz mieć swobodę i transportować wszystko przez struktury EDN, co w świecie clojure jest bardzo cenione — wtedy trzeba jeszcze skonfigurować transport przez Transit.
+
+#+begin_src clojure
+  (ns myapp.web-transit
+    (:require
+     ;; ...
+     [ring.middleware.transit   :as ring-transit]))
+
+  (defn commando-handler [request]
+    (if-let [instruction (:instruction (:body request))]
+      (let [result (binding [*system-context*
+                             {:db      (db/connection)
+                              :smtp    (mailer/smtp)
+                              :user-id (get-in request [:session :user-id])
+                              :tenant  (get-in request [:session :tenant])}]
+                     (commando/execute rest-api-registry instruction))]
+        {:status  (if (commando/ok? result) 200 500)
+         :headers {"Content-Type" "application/transit+json; charset=UTF-8"}
+         :body    (select-keys result [:status :instruction :errors :warnings])})
+      {:status  400
+       :headers {"Content-Type" "application/transit+json; charset=UTF-8"}
+       :body    {:status :failed
+                 :errors [{:message "Instruction is empty"}]}}))
+
+  (def app
+    (-> commando-handler
+      ring-transit/wrap-transit-body
+      ring-transit/wrap-transit-response))
+#+end_src
+
+Cała idea i prostota polega na tym, że commando nie wymaga od Ciebie przejścia całego systemu na to podejście — doskonale zaczepia się na dowolnym route i żyje sobie w systemie jako mikromechanika.
+
+Dalej spróbujemy zabstrahować Twoją domenę. Szukamy w systemie funkcji, które chcesz zabstrahować
+
+Weźmy najbardziej codzienną rzecz, którą każdy z nas pisał co najmniej dwa razy — rejestrację. Utworzyć konto, zrobić nowemu użytkownikowi jego przestrzeń roboczą, wysłać powitalny list. Klasycznie wygląda to tak:
+
+#+begin_src clojure
+  ;; POST /signup
+  (defn signup-handler [request]
+    (let [{:keys [email full-name]} (:body request)
+          user      (users/create-user!      db   {:email email :full-name full-name})
+          workspace (workspaces/create-workspace! db {:owner-id (:user_id user)
+                                                      :name     (str full-name "'s space")})]
+      (mailer/send-template-email! smtp {:to email :template :welcome})
+      {:status 200 :body {:user-id (:user_id user)}}))
+#+end_src
+
+Nie ma w tym kodzie nic złego — dokładnie dopóty, dopóki nie przychodzi druga prośba. /A zrób to samo, ale bez listu — importujemy bazę z CRM./ /A zrób to samo, ale z dwiema przestrzeniami./ /A załóż użytkownika w ogóle bez przestrzeni — dołączy do cudzej./ I pojawia się ~POST /signup~, ~POST /signup-silent~, ~POST /users/bulk-import~ — trzy endpointy, które w środku różnią się jedną linijką. Kolejność kroków w każdym z nich zakodowano sekwencją ~let~, czyli zakodowano w programie, a nie w danych; żeby zmienić zdanie, trzeba zmienić kod.
+
+Teraz spójrzmy na to samo inaczej. W systemie leżą już wszystkie trzy potrzebne funkcje. Napisane w różnych latach przez różnych ludzi, którzy nigdy o sobie nawzajem nie wiedzieli. Wspólne mają jedno: pierwszym argumentem każda bierze kawałek systemu (połączenie, smtp), a drugim — fakty biznesowe.
+
+#+begin_src clojure
+  (ns myapp.users)
+
+  (defn create-user!
+    [db {:keys [email full-name]}]
+    ;; ... INSERT INTO users ...
+    ;; RETURN =>
+    {:user_id    4177
+     :user_email email
+     :user_name  full-name})
+
+
+  (ns myapp.workspaces)
+
+  (defn create-workspace!
+    [db {:keys [owner-id name]}]
+    ;; ... INSERT INTO workspaces + INSERT INTO memberships ...
+    ;; RETURN =>
+    {:workspace_id   908
+     :workspace_name name})
+
+
+  (ns myapp.mailer)
+
+  (defn send-template-email!
+    [smtp {:keys [to template payload]}]
+    ;; ...
+    ;; RETURN =>
+    {:message_id "message-77213"})
+#+end_src
+
+Każda z nich sama w sobie jest użyteczna i samowystarczalna. Brakuje tylko jednego — sposobu, by powiedzieć je jednym zdaniem, nie wpisując tego zdania w kod. Więc nie piszemy czwartego endpointu: damy każdej funkcji nazwę i pozwolimy klientowi samemu ułożyć z nich zdanie.
+
+Dla tego API czy po prostu funkcji wysokopoziomowych tworzymy wrappery przez ~commands-builtin/command-mutation~
+
+#+begin_src clojure
+  (ns myapp.commands
+    (:require
+     [commando.commands.builtin :as commands-builtin]
+     [myapp.mailer              :as mailer]
+     [myapp.system              :refer [*system-context*]]
+     [myapp.users               :as users]
+     [myapp.workspaces          :as workspaces]))
+
+  ;; Wrapper Commando to granica między językiem systemu a językiem kontraktu.
+
+  (defmethod commands-builtin/command-mutation "create_user"
+    [_ {:strs [email full_name]}]
+    (let [user (users/create-user!
+                 (get *system-context* :db)
+                 {:email     email
+                  :full-name full_name})]
+      {"user_id" (:user_id user)
+       "email"   (:user_email user)}))
+
+  (defmethod commands-builtin/command-mutation "create_workspace"
+    [_ {:strs [owner_id workspace_name]}]
+    (let [workspace (workspaces/create-workspace!
+                      (get *system-context* :db)
+                      {:owner-id owner_id
+                       :name     workspace_name})]
+      {"workspace_id"   (:workspace_id workspace)
+       "workspace_name" (:workspace_name workspace)}))
+
+  (defmethod commands-builtin/command-mutation "send_welcome_email"
+    [_ {:strs [user_id email]}]
+    (mailer/send-template-email!
+      (get *system-context* :smtp)
+      {:to       email
+       :template :welcome
+       :payload  {:user-id user_id}})
+    {"sent" true})
+#+end_src
+
+I to wszystko, czego nam było trzeba — teraz UI czy klient wysyła na klawisz ~"zarejestruj"~ nowego użytkownika i przesyła taki oto obiekt.
+(nie piszę JSON-a, a od razu Clojure Map po tym, jak trafiła do obiektu ring request)
+
+#+begin_src clojure
+  {"user"
+   {"commando-mutation" "create_user"
+    "email"             "anna@example.com"
+    "full_name"         "Anna Kovalenko"}
+
+   "workspace"
+   {"commando-mutation" "create_workspace"
+    "owner_id"          {"commando-from" ["user"] "=>" ["get" "user_id"]}
+    "workspace_name"    "Anna's space"}
+
+   "welcome"
+   {"commando-mutation" "send_welcome_email"
+    "user_id"           {"commando-from" ["user"] "=>" ["get" "user_id"]}
+    "email"             {"commando-from" ["user"] "=>" ["get" "email"]}}}
+#+end_src
+
+ Kolejności nikt tu nie zadawał. ~"user"~ pójdzie pierwszy nie dlatego, że jest napisany
+ pierwszy, a dlatego, że dwaj pozostali czekają na jego id. A ~"workspace"~ i ~"welcome"~ o sobie nawzajem nie wiedzą w ogóle — to dwie niezależne gałęzie i widać, że mamy przed sobą graf, a nie listę. Driver ~"=>" ["get" "user_id"]~
+ to po prostu wyciąganie klucza z wyniku kroku, żeby nie ciągnąć całej mapy (dokładniejsze objaśnienie w ~README.md~ Commando).
+
+Zwróć uwagę, co stało się z tymi trzema prośbami, przez które wcześniej rodziły się trzy endpointy. Niepotrzebny e-mail? Klient po prostu usuwa krok ~"welcome"~ z Instrukcji. /Dwie przestrzenie/ — pisze ~"workspace"~ dwa razy pod różnymi nazwami; obie zależą od tego samego ~"user"~, więc pojadą po nim, a między sobą — jak się złoży (nas i biznes to nie interesuje). /Użytkownik bez przestrzeni/ — zostaje jeden krok ~"user"~. Żadnego release'u backendu: zmieniło się zdanie, a nie słownik.
+
+No i teraz robimy zapytanie CURL, żeby przetestować, czy wszystko działa
+
+#+begin_src bash
+  curl -s -X POST http://localhost:8080/ \
+       -H 'Content-Type: application/json' \
+       -d '{"user":
+            {"commando-mutation": "create_user",
+             "email": "anna@example.com",
+             "full_name": "Anna Kovalenko"},
+
+            "workspace":
+            {"commando-mutation": "create_workspace",
+             "owner_id": {"commando-from": ["user"], "=>": ["get", "user_id"]},
+             "workspace_name": "Anna'"'"'s space"},
+
+            "welcome":
+            {"commando-mutation": "send_welcome_email",
+             "user_id": {"commando-from": ["user"], "=>": ["get", "user_id"]},
+             "email":   {"commando-from": ["user"], "=>": ["get", "email"]}}}'
+
+  # {"status": "ok",
+  #  "instruction": {
+  #    "user":      {"user_id": 4177, "email": "anna@example.com"},
+  #    "workspace": {"workspace_id": 908, "workspace_name": "Anna's space"},
+  #    "welcome":   {"sent": true}},
+  #  "errors": [],
+  #  "warnings": []}
+#+end_src
+
+Na wyjściu — wartości (+raport), w których komendy zwróciły swoje wyniki; co z nimi dalej zrobić — to już pytanie do klienta. Gdyby ~"create_workspace"~ padło, zobaczylibyśmy ~:status "failed"~, błąd z nazwą kroku, a w instrukcji — użytkownika już utworzonego, przestrzeni nie. Punkt zatrzymania jest widoczny, a co z nim zrobić (transakcja, krok kompensujący) — to decyzja Twojego systemu, jak umówiliśmy się w części 3.
+
+albo, ponieważ są to metody clojure, możemy przetestować to tak jak jest w REPL.
+
+#+begin_src clojure
+  (require '[commando.core  :as commando]
+           '[myapp.commands]                      ;; żeby defmethod-y się zarejestrowały
+           '[myapp.system  :refer [*system-context*]]
+           '[myapp.web     :refer [rest-api-registry]])
+
+  ;; Żadnego HTTP. Ten sam rejestr, ta sama instrukcja, ten sam wynik -
+  ;; po prostu kontekst zbieramy tu ręcznie, a nie z sesji.
+  (binding [*system-context* {:db   (myapp.db/connection)
+                              :smtp (myapp.mailer/smtp)}]
+    (commando/execute
+      rest-api-registry
+      {"user"
+       {"commando-mutation" "create_user"
+        "email"             "anna@example.com"
+        "full_name"         "Anna Kovalenko"}
+
+       "workspace"
+       {"commando-mutation" "create_workspace"
+        "owner_id"          {"commando-from" ["user"] "=>" ["get" "user_id"]}
+        "workspace_name"    "Anna's space"}
+
+       "welcome"
+       {"commando-mutation" "send_welcome_email"
+        "user_id"           {"commando-from" ["user"] "=>" ["get" "user_id"]}
+        "email"             {"commando-from" ["user"] "=>" ["get" "email"]}}}))
+
+  ;; RETURN =>
+  ;;   {:status :ok
+  ;;    :instruction {"user"      {"user_id" 4177
+  ;;                               "email" "anna@example.com"}
+  ;;                  "workspace" {"workspace_id" 908
+  ;;                               "workspace_name" "Anna's space"}
+  ;;                  "welcome"   {"sent" true}}
+  ;;    :errors []
+  ;;    :warnings []
+  ;;    :successes [{:message "Commands were successfully collected"}
+  ;;                {:message "Dependency map was successfully built"}
+  ;;                ...
+  ;;                {:message "All commands executed successfully"}]
+  ;;    ...}
+#+end_src
+
+ A ponieważ jest to zwykłe wywołanie funkcji, w REPL dostępne jest wszystko, czego nie widać przez HTTP: ~:internal/cm-running-order~ (w jakiej kolejności to pojedzie), ~:internal/cm-dependency~ (kto od kogo zależy), ~:stats~ (ile co kosztowało). Dla oczu jest ~(commando.debug/execute-debug registry instruction :table)~ albo ~:tree~ / ~:graph~ — ten sam plan, narysowany.
+
+ *Rada.* Podstawową bazę z tego wyprowadziliśmy. I to jest najlepsze. Bo teraz mamy architekturę. Nie znaczy to, że wszystko trzeba wystawiać na zewnątrz; tego samego wzorca można używać wprost po to, by z naszego sparametryzowanego REST-a pod god-funkcją uruchamiać Instrukcje przez ~commando/execute~ — i to naprawdę pomoże bez zmiany reguł życia ekosystemu, jeśli Ty, Architekcie, powoli refaktoryzujesz system od środka, powoli przygotowując go do przeprojektowania. Kontrakt semantyczny Commando jest idealny, gdy trzeba przeprowadzić zagmatwany enterprise na uporządkowane domeny. Bo wszystko staje się jawne i poglądowe, i do tego commando można nie wypuszczać w świat aż do ostatniego momentu, kiedy wszystko będzie gotowe.
+
+** Bezpieczeństwo
+
+ Różnica względem REST jest tu jedna, ale zasadnicza. W REST uprawnienie jest przypięte do adresu: albo wolno Ci ~POST /signup~, albo nie. Tutaj adresu nie ma — jest słownik. Więc i pytanie jest inne: nie „czy wpuścić Cię na ten route”, a „czy wolno Ci to słowo”. Weryfikacja przeprowadza się z wejścia do systemu na każdy pojedynczy krok.
+
+ A dalej wszystko jest dość proste. Commando nie jest bezpieczne z natury — to procesor do komend. Ale cały ten procesor, a mianowicie ~commando/execute~, to po prostu zestaw kroków, które można albo skrócić do określonego celu, albo przedłużyć. Oto co się dzieje, kiedy robisz ~(commando/execute registry instruction)~
+ 1. Na bazie podanych w ~registry~ specyfikacji słowników (w terminologii biblioteki CommandMapSpec) tworzymy obiekt ~registry~ do pracy wewnętrznej.
+ 2. Krok wyszukiwania komend po strukturze ~instruction~, którą przesyłają. Na przykład ~{:commando/from ...}~ to komenda.
+ 3. Utworzenie drzewa zależności. Żeby zrozumieć, które komendy od których zależą — DAG.
+ 4. Sortowanie po strukturze DAG, żeby zwrócić sekwencję komend do uruchomienia.
+ 5. Wykonanie Twoich komend zgodnie z listą.
+
+Jest tu pewna umowność, bo są jeszcze +2 kroki, ale to niuanse. Główna idea polega na tym, że te kroki to wektor, na bazie którego można stworzyć swój odpowiednik commando/execute, bezpieczny dokładnie na tyle, na ile potrzeba w konkretnym miejscu.
+
+Podstawowy przypadek dla bezpieczeństwa to niechęć do wystawienia prywatnej mutacji ~{:commando/mutation :MY_PRIVATE_ACTION}~ na zewnątrz, do świata zewnętrznego. Do tego w Commando są hooki, które właśnie chronią nas przed tym problemem.
+
+#+begin_src clojure
+  (require '[commando.utils :as commando-utils])
+
+  (def private-mutations #{:MY_PRIVATE_ACTION "MY_PRIVATE_ACTION"})
+
+  (commando/execute rest-api-registry instruction
+    {:hook-command-guard-outer-fn
+     (fn [status-map]
+       (commando-utils/hook-reject-commands-fn status-map
+         (fn [{:keys [command-type value]}]
+           ;; value - to sama komenda, czyli cała mapa,
+           ;; więc nazwę mutacji wyciągamy z niej (kluczem lub stringiem - jak przyszło)
+           (let [mutation-name (or (:commando/mutation value)
+                                   (get value "commando-mutation"))]
+             (when (and (= command-type :commando/mutation)
+                        (contains? private-mutations mutation-name))
+               {:message "Mutation is private, direct client access is not allowed"
+                :error   {:mutation mutation-name}})))))})
+
+  ;; RETURN =>
+  ;;   {:status :failed
+  ;;    :errors [{:message "Mutation is private, direct client access is not allowed"
+  ;;              :error {:mutation :MY_PRIVATE_ACTION}}]
+  ;;    ...}
+#+end_src
+
+Po prostu napisaliśmy swój predykat na czas wykonania, więc po tym, jak krok (2) z listy powyżej znajdzie wszystkie komendy, dodatkowo sprawdzimy, czy odpowiadają one Twojemu predykatowi (funkcja ~commando-utils/hook-reject-commands-fn~ biegnie po znalezionej liście). Ważne, że dzieje się to /przed/ krokiem (5): żadna komenda jeszcze się nie wykonała, a my już widzimy cały skład instrukcji. Hook ~:hook-command-guard-outer-fn~ zadziała tylko na zewnętrznym wywołaniu ~execute~, a nie na zagnieżdżonych (rodzą je na przykład makra) — szczegóły o ~inner~ i ~all~ są w ~README.md~ Commando. A dalej cała odpowiedzialność leży na Tobie samym.
+
+I najtańszy sposób, by w ogóle nie mieć tego problemu — nie wystawiać grafu na zewnątrz: ta sama rada co wyżej, gdzie Commando żyje pod zwykłym route'em, a instrukcję składa serwer.
+
+** Framework. Wersjonowanie. Polityki. Dokumentacja.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/4/fmj.jpeg" width="400" alt="Framework" />
+</div>
+#+END_HTML
+
+Przez czas doświadczenia pracy w różnych firmach zrozumiałem, że mechanizmy trzeba trzymać czyste i proste. Nie potrzebujemy „uproszczenia”, potrzebujemy prostoty. Bo tam, gdzie prostota — tam zawsze „piękno z pudełka”.
+
+Gdy tylko zabierzesz się za pisanie kodu w Commando, wszystko będzie się wydawać lekkie, proste i pojawi się pokusa, by wymyślić katalog dokumentacji albo zamienić standardowe defmethod na samoopisujące się wrap-makra-frameworki. Tak. Można to zrobić, to byłby zapewne moment, w którym Commando ze scyzoryka szwajcarskiego stałoby się maczetą. Ale to jest /Twój/ pomysł i możliwość realizacji, obudowania tego mechanizmu. Moja subiektywna opinia jest taka, że da się żyć i na sygnaturach defmethod, ale realny problem odkryje się przed Tobą gdzieś po miesiącach pracy. I jest to problem Nazw, Konwencji.
+
+Zaczynasz bezładnie opakowywać wszystko w commando, stary system albo wymyślać nowy. Tworzą Ci się mutacje
+
+#+begin_src clojure
+(defmethod commands-builtin/command-mutation "create-user"                     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-v1"                  [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-googleauth"     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-googleauth-v2"  [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-from-facebookid"     [_ params] ...)
+(defmethod commands-builtin/command-mutation "create-user-v3"                  [_ params] ...)
+#+end_src
+
+ I teraz, widząc to, powiesz mi: „I gdzie ta Twoja naturalność i czystość?! Makra nie pomogły?! Zrobił bałaganik i poszedł spać?!”. Tak.
+W architekturach o dużej dynamice jest silny problem z izolacją tej dynamiki. Commando nie dyktuje reguł i jeśli nie zawracasz sobie głowy nazwami i porządkami — to koszmar da się rozpętać i w Commando. Menedżerowie czy testerzy, kiedy będą patrzeć na wielkie Instrukcje w logach wykonania, będą szukać inżynierów. Dlatego konwencja to bezpośrednia wina Architekta. Żeby w Twoim akwarium żyły paletki, potrzeba dużo staranności. Nazewnictwo w takich systemach staje się bardzo, bardzo ważne. Nazewnictwo wszystkiego: kluczy, nazw mutacji. Gdy tylko Twoje akwarium jest czyste, wracają tam QA, Menedżerowie i pływają w nim z radością, ciesząc Twoje oko (zwracam się do architektów oprogramowania). I powiesz, że jest tu pełno wyzwań
+- Stary kod.
+- Wersjonowanie logiki (o tym niżej).
+- Nazwy z jakiegoś powodu stały się ważne! Oj wej, nie mogę po prostu trzymać zmiennych w kluczach ~VAR1~, ~x~, ~i~. Ale to i słusznie. Commando będzie Cię zmuszać do bycia czystym.
+
+ Tutaj musisz złapać główną ideę: skoro wszystko jest proste, to muszę o tę prostotę dbać. I mam dla Ciebie dobrą odpowiedź, a raczej prosty wzorzec.
+
+#+begin_src clojure
+   (defmethod commands-builtin/command-mutation (policy/assert! "user.create-user.v1")
+     [_ params] ...)
+   (defmethod commands-builtin/command-mutation (policy/assert! "user.create-user.v2")
+     [_ params] ...)
+#+end_src
+
+ Spójrz, szybko napisaliśmy funkcję, która po prostu rzuca błąd, gdy użytkownik robi niedozwoloną nazwę.
+
+#+begin_src clojure
+   (ns policy)
+
+   (defn assert!
+     "Parse method and check if it acceptable for building policies"
+     [method-name]
+     (let [[method-group, method-action, method-version] (clojure.string/split method-name #"\.")]
+       (cond
+         (not (contains? #{"user", "workspaces"} method-group))
+         (throw (ex-info "Method group isn't allowed"
+                  {:method-name method-name}))
+
+         (not (contains? #{"create-user", "delete-user", "update-user"
+                           "create-workspace", "delete-workspace"} method-action))
+         (throw (ex-info "Method action isn't allowed"
+                  {:method-name method-name}))
+
+         (not (re-matches #"v1|v2" method-version))
+         (throw (ex-info "Only the v1 or v2 version may be available"
+                  {:method-name method-name}))
+
+         :else method-name)))
+#+end_src
+
+ I to właśnie jest odpowiedź na dryfy w architekturze. Kiedy architekt będzie robił review „w biegu” jakiegoś MR-a, raczej nie będzie miał możliwości wniknąć w 100% kontekstu. To wymaga czasu. Ludzi jest coraz więcej, mrowisko rośnie. Więc czemu by nie być przed problemem na review, a nie w punkcie kontroli — po prostu piszemy swój „metajęzyk” dla nazw tekstowych, gdzie po prostu piszemy podstawowe parsery, które coś dopuszczają albo czegoś nie dopuszczają, komunikując się przy tym z programistą w tej samej ekosystemie za pomocą Exception. Inny robotnik nie zrobi błędu w deklaracji nazwy, ponieważ projekt po prostu nie będzie się kompilował. A architektowi powstała /cała/ osobna przestrzeń nazw, gdzie nawet zajęty będzie mógł kontrolować, jak i dokąd projekt będzie pełzł. Za każdym razem, gdy pojawi się problem, bo programista, tworząc sobie mutację i nazywając ją ~"clients.add-one"~, dostanie błąd, w błędzie będą wskazówki albo rekomendacja, by zwrócić się do architekta. Architekt, patrząc na Commando-instrukcje, będzie w stanie wyjaśnić, dlaczego istnieje taka restrykcja na to, co próbował zrobić specjalista, albo dać zgodę na jej rozszerzenie.
+
+ Ten wzorzec staje się nadzwyczaj potężnym i nieoczekiwanym bonusem, który daje niezwykłą elastyczność i łatwość rozumienia systemu przez architektów. Co więcej, wtedy każdy rozumie architekturę prościej, bo poświęca czas na czytanie polityk i dokumentacji wewnątrz nich. A nie na próbę zjedzenia systemu w całości. To nadzwyczaj potężny wzorzec, który mówi uczciwie i wprost — frameworku nie ma, to Ty jesteś frameworkiem. Wtedy system to jedno wielkie mrowisko, gdzie wszystkie mrówki wiedzą, czym mają się zajmować, a polityki są jak feromony w takich systemach.
+
+ Planując nowe moduły, nowe podmoduły, rozwiązując dowolne problemy inżynierskie, nie pozwalamy biznesowi robić z bazą kodu jego ciemnych spraw z jednej strony ani rujnować kodu z drugiej strony.
+
+ Tutaj też zamyka się dług o wersjonowaniu, który zostawiłem w części 2. Uczciwa odpowiedź: osobnego mechanizmu nie dam, bo go nie ma i podejrzewam, że być nie może. Wersja to nie problem techniczny, to kwestia dozwoloności: czy wolno jeszcze wołać stare słowo, czy już nie. A dozwoloność właśnie nauczyliśmy się opisywać — polityką w nazwie (~user.create-user.v1~) i makrem z części 3, które stare słowo rozwija w nowe. Oba narzędzia są już na stole. Wszystko ponad to jest przedmiotowe: jak migrować zapisane przepływy, czy przechowywać przepis razem z wynikiem, czy jedynie jego nazwę — zależy od Twojej domeny na tyle, że jakikolwiek „wzorzec” byłby tu wymysłem. Więc wersjonowanie w Commando to konwencja, a nie ficzer.
+
+ I uczciwie o granicy: Commando na razie nie umie pokazać samego siebie. Nie ma sposobu, by zapytać system „jakie słowa w tobie są” i dostać słownik jako dokument — rejestr wie, jak wykonać, ale nie umie opowiedzieć. To nie jest zaprzeczenie idei, to po prostu to, czego w bibliotece jeszcze nie ma. Utrzymywanie słownika czytelnym jest na razie dyscypliną, a nie mechanizmem.
+
+ Tę ideę można ciągnąć dalej i głębiej. Najważniejsze to uchwycić zasadę, po co ono istnieje. Wszystko, co opisano w tej części, dotyczy tego, jak Commando działa w świecie idealnym. Świat jest nieidealny, więc go regulujemy. Ale zwróć uwagę, na jakim poziomie toczy się teraz spór: nie „nie rozumiem, co robi Twój moduł”, a „nazwałeś to inaczej, niż ja”. To już nie przepaść, to redakcja. Polityki są narzędziem właśnie do niej.
+
+** Commando w czasach AI.
+
+Ten koncept i bez tego był dobry dla komunikacji
+- Inżynier <-> QA
+- QA <-> QA
+- QA <-> Menedżer
+- Inżynier <-> Inżynier
+
+Wyrównuje wszystkich i sprawia, że poznawcze postrzeganie systemów jest prostsze. A kiedy mówię „prostota”, nie mam na myśli rezygnacji z abstrakcji i mechanik — wręcz przeciwnie. To JSON-Lispowy egzoszkielet dla kodu, na wierzchu którego można wymyślać coraz to nowe mechaniki. Kiedy wszystko jest danymi, jest tanio.
+
+A gdzie tu AI? Jeśli szczerze, to wszędzie :). Menedżer, pisząc Ci zadanie, po prostu mówi ~"zwizualizuj mi moje zadanie, używając semantyki Commando Instruction i dostępnych instrukcji"~ i inżynier dostaje nie zwykły ticket, a hipotetyczne rozwiązanie, które trzeba będzie po prostu podpiąć pod klawisz na ~on-click~ z odesłaniem do endpointu ~/commando~.
+Więc inżynier może to skontrolować albo sprawdzić. Cykl „aktualizacji” czy dodawania funkcjonalności wszerz staje się tani i szybki.
+
+QA, który chce mieć testowy system danych, może oczywiście poprosić inżynierów o wprowadzenie danych skryptami SQL albo uruchomić automatykę Playwright/Selenium, która wszystko wywołuje — ale po co, kiedy można poprosić AI o wygenerowanie Instrukcji, która robi N1->N2->…N100, i curl-em wepchnąć to do platformy za jednym razem. /Bo/ skoro system pisze się na komendach — nazwijmy to danymi do testu.
+
+… i dalej można ciągnąć.
+Więc tak, to całkiem dobre, nawet lepsze, niż to sobie wyobrażasz.
+
+** Wnioski.
+
+ Commando zamienia Twój system w Maszynę Wirtualną dla operacji biznesowych — i to nie metafora, a podsumowanie tego, co pozbieraliśmy po drodze. Słownik mutacji to zestaw instrukcji. Makro to sposób zdefiniowania nowego słowa przez istniejące. Kontekst wokół wykonania to środowisko, w którym instrukcja działa. Raport z wykonania to trasowanie. Gramatyka nazw to to, co nie pozwala dwóm modułom przypadkiem zebrać się w jeden program. Żadnej z tych rzeczy nie dodawaliśmy specjalnie: każda pojawiła się jako odpowiedź na konkretny problem. Ale kiedy stoją obok siebie, widać, co wyszło. Po prostu zamiast bajtkodu jest tu słownik biznesowy, a zamiast deasemblera — ten sam JSON, który otwiera menedżer.
+
+ Maszynę niepozbawioną kreatywności i swobód. Maszynę, która nie ogranicza Cię w wynajdywaniu własnych mechanizmów.
+
+ Ten koncept jest żywy, działający i prosty. Nie postawi Cię w sytuacji, w której samo narzędzie zapędza w kąt i zmusza do wymyślania kul u nogi: tu nie ma czego obchodzić — są instrukcje i to, jak je składasz. Ale prostota narzędzia nie oznacza prostoty rozwiązania. Format nie upraszcza systemu — on go lokalizuje: złożoność nigdzie nie znika, przeprowadza się z kodu do słownika, który ktoś musi prowadzić. Procesor grafowy nie jest darmowy. Commando umie uczynić umowę wykonywalną — umówić się będziesz musiał sam.
+
+ Nie wymyślam na jego bazie pełnoprawnego szkieletu na wszystkie okazje życia z własną filozofią, a daję Wam samym być wolnymi w koncepcjach i pomysłach i nigdy nie czuć skrępowania ze strony kodu. Tworzycie usługi, które mówią własnym językiem i dialektem, ucząc wszystkich dookoła go rozumieć.
+
+-----
+
+/Tekst: [[https://creativecommons.org/licenses/by/4.0/deed.pl][CC BY 4.0]] - można swobodnie dzielić się i adaptować pod warunkiem wskazania autorstwa./
+
+/Przykłady kodu w artykule: [[https://opensource.org/license/mit][MIT]]./
+
+/Biblioteka Commando jest rozpowszechniana osobno na [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/

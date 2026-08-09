@@ -1,0 +1,442 @@
+* Część 2. Rozwiązanie. Własny język w realiach biznesu
+
+ Nie będę owijał w bawełnę — to DSL. Ale nie tak, jak myślisz. I żeby nie tłumaczyć za długo, spróbujmy przejść cały proces. Razem ze mną.
+ Pewnego brzydkiego poniedziałku przybiega do Ciebie (jesteś inżynierem) spłoszony menedżer, któremu na wczoraj potrzebna jest funkcjonalność wysyłania e-maila do użytkownika. Podzielmy zadanie na trzy warstwy:
+
+*(1) Zadanie*
+
+Wysłać e-mail do użytkownika, gdy dostęp do /Funkcjonalności A/ jest zabroniony.
+
+*(2) API na serwerze*
+#+begin_src python
+  @route("/send_email")
+  def send_email(user_id, functionality):
+      email_library.send_email(user_id, functionality)
+#+end_src
+
+*(3) Implementacja*
+#+begin_src python
+  def get_user(user_id):
+      ...
+
+  def send_to_mailbox(email, title_info, detail_info):
+      ...
+
+  def send_email(user_id, functionality):
+      user = get_user(user_id)
+      if not user.has_access(functionality):
+          send_to_mailbox(user.email, "Access Denied", "You do not have access to Functionality A.")
+#+end_src
+
+Warstwa (1) Zadania jest bardzo ważna dla biznesu: skądś przyszło żądanie, opakowano je w krótkie zadanie i wyjaśniono, gdzie to podpiąć.
+
+Warstwami (2-3) zajmują się zawsze i głównie inżynierowie, biznes nie jest tego zbyt świadomy i niespecjalnie chce rozumieć, co tam jest w (2-3).
+
+Ale wnioski są tu proste do zrozumienia:
+Biznes rozumie „gdzie ma być?”, „co ma się dziać”, „jakie dane są do tego potrzebne”.
+Inżynier, wychodząc od stosu technologicznego i implementacji, mówi: „o! to trzeba rozrzucić tam, przetransportować tutaj”. To właśnie inżynier wie, że ~user_id~ to nie jest po prostu user_id — to odwołanie do bazy, to sprawdzenie uprawnień, to kupa rzeczy, których na tym schemacie po prostu nie ma. Ale pytanie: w której warstwie one się pojawią? Czy będziemy dawać do zrozumienia REST API, że ma jakoś przekazywać bazę danych gdzieś dalej? Raczej nie. Zatem cała złożoność implementacji leży na poziomie (3). Poziomu (2) używamy do tego, by wyjaśnić zewnętrznemu konsumentowi tej usługi, jak ma się z nią kontaktować, co ona przyjmuje i co będzie robić.
+
+Skupmy się wyłącznie na poziomie (2). Ledwie napisaliśmy poprzednie, przybiega do nas w pocie menedżer ze zaktualizowanym opisem wymagań, gdzie to na pewno nie jest diagram klas, a zadanie jest banalne i głupie: potrzeba tak, żeby kiedy użytkownik próbuje wejść w ficzer, wszystko to, co działo się jawnie z poziomu UI, stało się krokiem w procesie, który otwiera ten ficzer. Więc usuwamy nasz route (a zazwyczaj właśnie o tym zapominamy)
+
+#+begin_src python
+  @route("/send_email")
+  def send_email(user_id, functionality):
+#+end_src
+
+szukamy tego, który odpowiada za otwieranie danego ficzera, i dodajemy logikę wysyłki maila, gdy coś się nie zgadza
+
+było:
+
+#+begin_src python
+  @route("/open_feature")
+  def open_feature(functionality):
+      ...
+#+end_src
+
+jest:
+
+#+begin_src python
+  @route("/open_feature")
+  def open_feature(user_id, functionality):
+      ...
+      send_email(user_id, functionality)
+      ...
+      return True      # jeśli zgoda jest, jeśli nie ma - False
+#+end_src
+
+Teraz ~send_email~ stał się częścią procesu przypiętego do ~/open_feature~, a sam ~open_feature~ zaczął wymagać użytkownika. I zwróć uwagę, co właśnie się stało: route ~/send_email~ zniknął. Funkcjonalność, którą biznes zamawiał, omawiał i sprzedawał, nie istnieje już jako osobna widoczna jednostka — stała się jedną linijką wewnątrz cudzej funkcji.
+
+A w następnym tygodniu menedżer przychodzi po raz trzeci: każdą próbę otwarcia ficzera trzeba zapisywać w dzienniku audytu. Gdzie to położymy? Właśnie — tam samo, bo to najtańsze miejsce, gdzie można położyć linijkę.
+
+#+begin_src python
+  @route("/open_feature")
+  def open_feature(user_id, functionality):
+      ...
+      send_email(user_id, functionality)
+      write_audit_record(user_id, functionality)
+      ...
+      return True
+#+end_src
+
+I oto ona, *god-funkcja*, w momencie swoich narodzin. Wewnątrz ~/open_feature~ mieszkają teraz trzy różne fakty biznesowe: sprawdzenie dostępu, powiadomienie użytkownika, audyt. Żadnego z nich nie widać z zewnątrz. Żaden nie ma własnej nazwy w kontrakcie. I każdy kolejny menedżer dorzuci tu jeszcze jedną linijkę — nie dlatego, że jest głupi, a dlatego, że miejsca, gdzie tę linijkę można położyć poprawnie, w systemie po prostu nie ma.
+
+Pytanie jest takie: czy menedżer ma o tym wiedzieć? Czy biznes jest świadomy tego, że „wyślij e-mail” nie jest już akcją, a jest efektem ubocznym otwierania ficzera? Najczęściej tak. Bo to bezpośrednio zmienia to, jak usługa „rozmawia” ze światem zewnętrznym, a ludzie wyżej to sprzedają. Ktoś musi spisać tę semantykę do dokumentacji gdzieś w Confluence i postarać się jej nie zgubić — a to nieuchronnie się stanie, jeśli już się nie stało. Kodu nikt nie będzie pokazywał.
+
+Wracając do naszych warstw:
+1. Zadanie. To, co potrzebne, z wiedzą o tym, co trzeba podać (Business Input) i oczekiwanym rezultatem (Business Output. Najczęściej Business Output to nie faktyczna wartość, a po prostu przejście stanu systemu)
+2. Sposób powiązania.
+3. Kod implementacji, który dyktuje ekosystem.
+
+Menedżerowie żyją w [1,2], programiści w [2,3]. Zatem mamy wspólny poziom 2. To właśnie jest ten „kontrakt” między nami. Poziom (2) u menedżerów mieszka w przestarzałej dokumentacji, a u programistów „sterczy” na route, który jakoś semantycznie będzie opisywał proces biznesowy. Ale te same procesy biznesowe są ukryte w kodzie.
+
+Wymyślmy sami poziom (2), zaprzyjaźniając jedno z drugim i wynajdując semantykę, którą zrozumieliby obaj.
+
+#+begin_example
+
+  [user_id] -------.
+                    `--> [open_feature] --> feature_is_open
+  [functionality] -'            |
+                                |
+                                +--> [send_email_if_denied]
+                                |
+                                `--> [write_audit_record]
+#+end_example
+
+Wielokrotnie prościej się czyta. Lepsze dla Menedżera, gorsze dla programisty, bo to „schemat blokowy”, a nie kod. Niemniej za tym schematem stoi całkiem dobre pytanie: w semantyce jakiego języka programowania coś takiego byłoby łatwiej opisać. To terytorium OOP, programowania funkcyjnego, programowania aspektowego (naprawdę), czy logicznego (nieprawda, ale coś z tego można wziąć). Czy to interaktywny procesor YAML, JSON, XML (java spring)? Czytałem dość dużo prac na temat konstruowania języków, teorii kategorii. Ale teraz tego nie potrzebujemy. Skoro, jak już ustaliliśmy, /kod/ źle pójdzie menedżerom, potrzeba form, które człowiek pracujący w IT byłby w stanie zrozumieć: Excel, JSON, YAML, XML. YAML to dobry procesor, ale bardziej do parametryzacji procesów niż do opisywania powiązań — to po prostu będzie brzydkie. Excel/CSV prawie nie umie w „samoopis”. Zostaje XML/JSON. Przedstawmy zatem to, co wyżej, w formie JSON:
+
+#+begin_src js
+  {"input":
+   {"user_id": "user-1231241239",
+    "functionality": "feature_A"},
+
+   "dependency":
+   [{"process": "open_feature",
+     "input": ["user_id", "functionality"],
+     "output": "feature_is_open"},
+    {"process": "send_email_if_denied",
+     "input": ["user_id", "feature_is_open", "functionality"],
+     "output": null},
+    {"process": "write_audit_record",
+     "input": ["user_id", "feature_is_open", "functionality"],
+     "output": null}]}
+#+end_src
+
+Więc krótko, co tu jest narysowane. „input” wyjaśnia, jakie dane wejściowe podajemy z zewnątrz. „dependency” wyjaśnia zależności jednych procesów od wyjść innych — tak wiemy, że „send_email_if_denied” zależy od „open_feature”, bo potrzebuje jego „feature_is_open”. Z tych zależności buduje się DAG, a DAG wykonuje się przez sortowanie topologiczne. Oto karmię „input” wartościami, a na backendzie jakaś biblioteka /zjada/ całą tę strukturę, w myślach rysuje ten graf zależności, który pokazaliśmy wyżej, i wykonuje go. Brawo! Wymyśliliśmy bardzo, bardzo prostą formę GraphQL/Pathom (Clojure).
+
+ Gdzie jest problem? Jest ich dziesiątki:
+ - Ryzyko, że z własnoręcznie napisanego języka wpadniemy w ciężki procesor grafowy ze stosem niejawności pod maską (o tym jeszcze porozmawiamy).
+ - Złożona konstrukcja poznawcza, którą trudno składać w trakcie czytania. Graf nie jest tu napisany — jest zaszyty w zbiegi nazw między „output” jednego procesu a „input” innego, a czytelnik musi zestawiać te nazwy ręcznie po całej liście. Nieludzkie obciążenie poznawcze, żeby to rozgryźć i zbudować taki graf w głowie (składnia .dot). To źle się czyta przy trzech procesach, przy większej liczbie będzie gorzej. Ten, kto to napisze, po jakimś czasie sam niczego nie rozczyta.
+ - Nazwy wyjść tworzą jedną globalną przestrzeń nazw. Dwa procesy zwracające „user_id” — i koniec, przyjechaliśmy.
+
+ Niemniej zadanie warstwy (2) jest technicznie wykonane: naprawdę mamy działającą maszynę akcji.
+
+...
+
+Kontynuujmy myśl badawczą. Skoro ta rzecz była napisana kiepsko semantycznie, to jak zrobić, by opisywała się prościej, bardziej po ludzku i w orientacji na zrozumienie „maszyna sobie poradzi”.
+
+*(A)* proponuję nie oddzielać input od semantyki procesu i opisywać go jako Obiekty <Klucz, Wartość>
+
+*(B)* proponuję każdy proces jakoś nazwać.
+
+Oto co wyszło
+#+begin_src js
+  {"step1":
+   {"process": "open_feature",
+    "input":   {"user_id": "user-1231241239",
+                "functionality": "feature_A"},
+    "output":  "feature_is_open"},
+
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": "???",
+                "functionality": "feature_A"}}}
+#+end_src
+
+Teraz w miejscu ~"???"~ musimy jakoś powiedzieć: „weź to, co dał ~"step1"~”. W obiekcie opisałem na górnym poziomie kroki, na drugim poziomie opis procesów. Musimy stworzyć…
+
+*(C)* Mechanizm opisu zależności. Załóżmy, że klucz „reference” oznacza zależność.
+
+#+begin_example js
+{"step2": {"reference": ["step1"]}}
+#+end_example
+
+To znaczy: podstaw tutaj wynik ~"step1"~. Zatem wykona się ~"step1"~, potem ~"step2"~.
+
+Dlaczego wartością jest tablica, a nie po prostu ~"step1"~? Bo to ścieżka. Krok może zwrócić nie jedną wartość, a strukturę, i wtedy musimy umieć wyciągnąć z niej konkretną gałąź:
+
+#+begin_example js
+{"reference": ["step1"]}                    // cały wynik step1
+{"reference": ["step1", "user"]}            // pole "user" z wyniku step1
+{"reference": ["step1", "user", "email"]}   // i dalej w głąb
+#+end_example
+
+Jeden mechanizm, który działa tak samo dla skalara i dla drzewa.
+
+*(B)* Wyrzucić klucz ~"output"~. Nazwa kroku i jest bindingiem: ~"step1"~ już nazywa to, co ten krok zwrócił, a dawanie wynikowi jeszcze jednej nazwy jest nadmiarem.
+
+Ten krok:
+
+#+begin_src js
+{"step_x": {"process": "plus",
+            "input":   {"a": 1, "b": 2}}}
+#+end_src
+
+kładzie się na tę funkcję:
+
+#+begin_src python
+def plus(a, b):
+    return a + b
+#+end_src
+
+i po wykonaniu ~"step_x"~ to po prostu liczba 3. Nie „krok, który ma wyjście a+b”, a trójka. Każdy może się na nią powołać przez ~"reference"~.
+
+A na wyjściu mamy:
+
+#+begin_src js
+  {"step1":
+   {"process": "open_feature",
+    "input":   {"user_id": "user-1231241239",
+                "functionality": "feature_A"}},
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": {"reference": ["step1"]},
+                "functionality": "feature_A"}}}
+#+end_src
+
+Wykonuje się ~"step1"~ , potem ~"step2"~. Ale dla ~"step2"~ potrzeba, żeby ~"step1"~ się odpracował, bo to on zwraca odpowiedź o dostępie. Rozłóżmy to sobie w głowie na kroki.
+
+Oto co mamy na początku:
+
+#+begin_src js
+  {"step1":
+   {"process": "open_feature",
+    "input":   {"user_id": "user-1231241239",
+                "functionality": "feature_A"}},
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": {"reference": ["step1"]},
+                "functionality": "feature_A"}}}
+#+end_src
+
+~"step1"~ jest kompletny zgodnie ze swoimi potrzebami — obliczamy go. Na jego miejscu leży teraz wynik:
+
+#+begin_src js
+  {"step1": false,
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": {"reference": ["step1"]},
+                "functionality": "feature_A"}}}
+#+end_src
+
+Bierzemy się za ~"step2"~. Rozwiązujemy ~{"reference": ["step1"]}~ i podstawiamy wartość:
+
+#+begin_src js
+  {"step1": false,
+   "step2":
+   {"process": "send_email_if_denied",
+    "input":   {"user_id": "user-1231241239",
+                "feature_is_open": false,
+                "functionality": "feature_A"}}}
+#+end_src
+
+~"step2"~ kompletny? Obliczamy:
+
+#+begin_src js
+  {"step1": false,
+   "step2": null}
+#+end_src
+
+To wszystko. Wykonanie tej rzeczy to po prostu redukcja mapy, dopóki nie zostanie w niej ani jeden nierozwiązany krok.
+
+Dlaczego właśnie tak?
+1. Proste abstrahowanie funkcji, akcji przez klucz ~"process"~
+2. Każda akcja i funkcja dostaje dla siebie wartości. Jak choćby ~{"user_id": "user-1231241239"}~
+3. Zależności określa się przez ~{"reference": ["step1"]}~
+A w praktyce łatwo się to tłumaczy z logiki biznesowej. Przecież wszyscy rozumieją pojęcia a) zależności procesów jednych od drugich, b) procesy muszą otrzymywać dane. Można na ten temat długo polemizować, ale te pojęcia są zrozumiałe banalnie dla wszystkich, a forma, którą przedstawiłem, to /minimalna/ forma opisu jakiejś logiki biznesowej.
+ A teraz przypomnijmy, od czego zaczynaliśmy. Mieliśmy god-funkcję ~/open_feature~, wewnątrz której siedziały trzy fakty biznesowe: sprawdzenie dostępu, list do użytkownika i zapis do audytu. Dwa z nich już wyciągnęliśmy na zewnątrz. Wyciągnijmy trzeci — po prostu dodamy jeszcze jeden krok:
+
+ #+begin_src js
+   {"step1":
+    {"process": "open_feature",
+     "input":   {"user_id": "user-1231241239",
+                 "functionality": "feature_A"}},
+
+    "step2":
+    {"process": "send_email_if_denied",
+     "input":   {"user_id": "user-1231241239",
+                 "feature_is_open": {"reference": ["step1"]},
+                 "functionality": "feature_A"}},
+
+    "step3":
+    {"process": "write_audit_record",
+     "input":   {"user_id": "user-1231241239",
+                 "feature_is_open": {"reference": ["step1"]},
+                 "functionality": "feature_A"}}}
+ #+end_src
+
+ I pod każdy proces musi istnieć logiczna funkcja w kodzie:
+
+ #+begin_src python
+   def open_feature(user_id, functionality):
+       ... # doing some work
+       return feature_is_open
+
+   def send_email_if_denied(user_id, feature_is_open, functionality):
+       ... # doing some work
+       return None
+
+   def write_audit_record(user_id, feature_is_open, functionality):
+       ... # doing some work
+       return None
+ #+end_src
+
+ Porównaj z tym, co było. Był jeden route i trzy fakty biznesowe schowane w nim tak, że z zewnątrz nie widać żadnego. Powstały trzy nazwane kroki, z których nie jest ukryte nic. Przy czym ~/open_feature~ nigdzie się nie podział jako funkcja — po prostu przestał być miejscem, do którego składa się wszystko inne.
+
+** Gdzie się podział if
+
+ Zwróć uwagę na nazwę drugiego kroku: ~send_email_if_denied~, a nie ~send_email~. To nie kosmetyka, to zasada.
+
+ Do formatu nie trafił ani jeden warunek. Żadnego „if”, żadnego predykatu — choć początkowe zadanie brzmiało dokładnie jak warunek: „wysłać list, /jeśli/ dostęp jest zabroniony”. Warunek nigdzie nie zniknął, został wewnątrz funkcji, gdzie jest jego miejsce.
+
+ Zasada brzmi tak: biznes komponuje, /co/ po czym idzie, a nie /pod jakimi warunkami/. „Pod jakimi warunkami” to właściwość samej akcji, zaszyta w jej nazwę i w jej implementację. ~send_email_if_denied~ to całościowy logiczny puzzel, kawałek biznesowego sensu, który menedżer bierze z biblioteki i wstawia w łańcuch. Nie musi wiedzieć, jak w środku sprawdza się dostęp. Musi wiedzieć, co ta akcja robi i czego do tego potrzebuje.
+
+ I to jest ta granica, której świadomie nie przekraczam. Gdy tylko do formatu wejdzie pierwszy „if”, za nim przyjdzie „else”, potem pętla, potem zmienna, potem zakres widoczności — i za pół roku będziemy mieli kiepsko zaprojektowany język programowania zapisany w JSON-ie. Predykaty nie są wystawiane na zewnątrz. Nigdy.
+
+ Opisane wyżej staje się standardem komunikacji, zrozumiałym dla menedżera i zrozumiałym dla każdego, kto to będzie czytał.
+
+** Skąd to się naprawdę wzięło
+
+ Tu warto powiedzieć uczciwie, skąd to wszystko się wzięło. Ten format absolutnie nie powstawał po to, by trzymać zarząd w ryzach. Ten format był odpowiedzią moją i mojego kolegi, z którym stworzyliśmy Commando, na problemy czysto inżynierskiej natury w warunkach kiepskiego zarządzania i architektury, która widziała katastrofalną dla biznesu liczbę przeprojektowań, przemyśleń, przeróbek, z tysiącami linii martwego kodu w ogóle bez jakości gdziekolwiek. Ten format pozwolił postawić enterprise na nogi i zmusić tysiące i tysiące linii niezsynchronizowanego kodu i procesów do pracy jak jeden organizm. Commando połączyło jednym językiem inżynierów, którzy nie mieli wiedzy sąsiednich inżynierów i nie wchodzili w ich domeny. Składnia połączyła zarząd, bo struktury były czytelne, a także QA i personel serwisowy, ponieważ dane na wejściu i wyjściu były zrozumiałe. System przestał gnić.
+
+ Przypadek, z którym walczyliśmy, był wyjątkowo ciężki, ponieważ *Semantic Gap* był nie tylko w zespołach, był w ludziach, w ideach, w podejściach, we wszechdozwoleniu.
+
+ Ten artykuł opisuje idealne warunki, gdzie są pieniądze, gdzie jest produkt. Ale tam, gdzie zasób jest słaby, a synchronizacja potrzebna od razu z pudełka, nie trzeba uczyć się diagramów, żeby zaprojektować proces. Nie trzeba, by wszyscy to opanowali, ale koniecznie by umieli przeczytać i sprototypować swój proces.
+
+ W idealnych warunkach, gdzie wszystko jest dobrze i wszyscy wierzą w świętość tego podejścia, szybkość ogólnej pracy rośnie — i o tym też się przekonałem.
+
+** To już robiono. Dziesiątki razy
+
+ I tu muszę uczciwie się przyznać: wzorzec, który opisuję, nie jest nowy. Jest stary, dobrze zbadany i zaimplementowany masę razy. Nazwany krok plus deklaracja zależności plus wykonanie topologiczne — to:
+
+ - GraphQL i Pathom - resolvery i planowanie grafu danych;
+ - AWS Step Functions (Amazon States Language) - JSON, stany, przekazywanie danych między nimi;
+ - Apache Airflow, Argo Workflows, Temporal - DAG zadań;
+ - GitHub Actions - klucz „needs:” to dosłownie mój „reference”;
+ - Node-RED, n8n, Zapier, Apache NiFi - to samo, ale myszką i dla nie-inżynierów;
+ - Nix, Bazel, Make - graf zależności jako sposób opisu budowania;
+ - BPMN, BPEL, Camunda, Windows Workflow Foundation - języki procesowe;
+ - Gherkin i Cucumber - wspólny język biznesu i deweloperów.
+
+ Czyli powiedzieć „takiego nikt nie robił” byłoby kłamstwem. Prawdziwe twierdzenie jest inne i znacznie węższe: ten wzorzec świetnie przyjął się w infrastrukturze i orkiestracji, ale niemal nigdy nie jest stawiany jako prosty kontrakt między biznesem a inżynierią, czy między inżynierami nawzajem. W zależności od implementacji stawał się albo menedżerską pałką, albo inżynierskim nożem.
+
+** Dlaczego BPMN i Gherkin się nie liczą
+
+ BPMN i Gherkin obiecywały dokładnie to, co obiecuję ja: wspólny język, biznes opisuje, inżynierowie wykonują. Oba w tej roli poległy. Zastrzeżenie dla uczciwości: moje doświadczenie z nimi to niedługa praca ze schematami BPMN, nie roszczę sobie prawa do wyczerpującego wyroku na obie technologie. Ale i tego, co widziałem, wystarczy, by powiedzieć: te idee nie zrealizowały się tak, jak planowano.
+
+ BPMN poszedł w stronę notacji. Dostał gateway'e, zdarzenia, podprocesy, transakcje kompensacyjne, pule i tory — i stał się pełnoprawnym językiem programowania narysowanym prostokątami. Żeby narysować poprawny schemat BPMN, trzeba rozumieć semantykę BPMN. Przede mną zawsze było otwarte IDE NetBeans i BPMN cheatsheet, żebym nie zapomniał o każdym symbolu. To, co do mnie trafiało, było raczej abstrakcyjnym objaśnieniem niż konkretem. Ci ludzie, którzy to pisali, potrzebowali jakiegoś runtime'u, dla którego to właśnie pisano. W praktyce forma wizualna była po prostu jeszcze jednym sposobem wyjaśnienia tego, co czasem można było narysować na kartce. Semantic Gap nie zniknął, po prostu przeprowadził się o szczebel niżej.
+
+ Gherkin poszedł w stronę prozy. „Given / When / Then” to wolny tekst, za którym stoi wyrażenie regularne, za którym stoi step definition, który pisze inżynier. Początkowo myślałem, że to język dla QA, i dopiero potem dowiedziałem się, po co go zaprojektowano. Biznes mógł pisać scenariusze, a one nie robiły nic, dopóki inżynier nie napisał pod nie kodu. Artefakt biznesu i artefakt inżyniera pozostały dwoma różnymi artefaktami, zszytymi ręcznie.
+
+ Różnica mojego wariantu w jednym zdaniu: to nie jest język.
+
+ Nie ma tu własnej składni — jest JSON. Nie ma parsera — jest po prostu pochłanianie struktury przez program. Nie ma konstrukcji sterujących — jest sortowanie topologiczne. Nie ma runtime'u z własną semantyką — jest wywołanie funkcji w kolejności zależności. Wszystko, co dało się wynieść z formatu do kodu, zostało wyniesione z formatu do kodu. I właśnie dlatego format nie może rozrosnąć się w potwora: nie ma osi, wzdłuż której mógłby rosnąć. BPMN mógł rosnąć, bo był językiem. Ja z tej możliwości świadomie rezygnuję — i ta rezygnacja jest tu konstrukcją, a nie ograniczeniem.
+
+ Przez to zresztą słowo DSL w tytule jest raczej przynętą i przyznaję to. Domain Specific Language zakłada Language. Tutaj go nie ma. Dokładniejszą nazwą tego, co właśnie zbudowaliśmy, jest Business-Data-DSL: logiczne powiązania procesów opisane danymi, pod konkretny problem biznesowy. Język nie jest tu narzędziem. Język jest tu tym, co stąd usunęliśmy.
+
+** Jak to wygląda w pracy
+
+ Mechanika jest prosta: dział inżynierski utrzymuje otwartą bibliotekę „akcji”, a menedżer, deklarując swoje wymaganie, składa z nich łańcuch jak z klocków lego. I nieważne, czy to drobna funkcja „wyślij e-mail”, czy „utwórz dokument z księgowaniem w księgowości” — ważne jest właśnie zrozumienie, co wchodzi do tej funkcji i co z niej wychodzi. Żadnych historii sukcesu tu nie będę opowiadał: jak coś takiego wdrożyć własnoręcznie — to cała trzecia część, i tam też będzie widać cenę.
+
+ Celowo nie mówię teraz o semantycznej stronie takiego języka programowania — to minimalnie zrozumiały i łatwo czytelny format, który da się przełożyć na XML czy YAML na równi.
+ Najważniejsze, co dostajemy na zewnątrz? Menedżer, zanim zada pytanie programiście (albo AI), analizuje bibliotekę komponentów i wyraża swoje „chcę wysyłkę maila” przez te biznesowe puzzle, które widzi w systemie. Jeśli puzzla nie ma, dodaje się go. Utrwalając nawet „w przybliżeniu” opisaną semantykę (napisał ją w notatniku), wyraźnie widzimy poprawny, ustrukturyzowany przebieg procesów, na tyle jawny, że nigdy funkcja ~send_email~ nie zostanie ukryta i zapomniana w dokumentacji.
+
+ Tę semantykę języka zależności po prostu przepychamy na nasz serwer — tak jak jest. Na serwerze wita nas procesor, który tłumaczy sekwencje na wykonanie. A skoro procesy biznesowe da się rozłożyć na JSON, to znaczy, że utrzymanie dokumentacji jest wyjątkowo łatwe. A ten przepływ biznesowy po prostu tak jak jest wysyłamy z klawisza w UI prosto na backend.
+
+ REST w klasycznym rozumieniu przestaje przy tym być nośnikiem semantyki biznesowej i degraduje się do transportu. Route'y nic już nie znaczą — znaczą kroki.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/2/borg.jpg" width="400" alt="Borg" />
+</div>
+#+END_HTML
+
+ Ten koncept to w rzeczywistości sprawdzony w czasie wzorzec, według którego funkcjonują na przykład serwery MCP. AI widzi puzzelki jako tools. AI komponuje funkcje opisane przez ten sam JSON, otrzymuje tekstowy strumień danych, który AI już wykorzystuje do zrozumienia. Koncept „semantyki” zależności może być opisany tak, jak potrzebujemy, bo nie ma nad ani pod sobą złożonych nadbudów, łatwo się tłumaczy na biznes i UI. Powiązania łatwo rozrysować na grafice.
+
+ Moja subiektywna opinia — to przyszłość. To przyszły kontrakt, który może i będzie napędzać AI, żeby zabrać ludziom potrzebę pisania takich powiązań, a od razu ciąć logikę biznesową na kawałki akcji czy sekwencji, a serwery traktować jako analogi serwerów MCP — przekładki, które robią głupią robotę. Gdy tylko kod serwerowy pozbywa się god-funkcji i miejsc, które próbują przesuwać galaktyki, realizując w sobie miliony procesów, utrzymanie tej jednostki serwerowej staje się bardzo trywialne, bo nie potrzebujemy wsparcia powiązań, potrzebujemy, by ten sam AI rozumiał logikę „mięśniową”. A to jest bardzo, bardzo proste.
+
+ W ramach wniosku: skróciliśmy łańcuch objaśnień, opisaliśmy logikę lepiej, wyjaśniliśmy, jak buduje się nasza logika dla menedżerów wyżej, zamieniliśmy proste procesy biznesowe oparte na „opisach” w jeden ludzki komputer, gdzie realny kod jest czystą wizualizacją potrzeb.
+
+** Czego tu nie rozwiązałem
+
+ Byłoby nieuczciwie zakończyć część w tym miejscu, bo wszystko, co pokazałem, to format w warunkach laboratoryjnych. Działa dokładnie dopóty, dopóki nic nie idzie nie tak. A pójdzie.
+
+ Oto to, na co ta część nie daje odpowiedzi i na co odpowiem w następnej:
+
+ - *Błędy.* „step1” się odpracował, „step2” padł. Co ze stanem systemu? List poszedł, audyt się nie zapisał. Kto to wycofuje i czy w ogóle jest co wycofywać.
+ - *Bezpieczeństwo.* Jeśli klient przysyła graf tak jak jest, to klient dostaje prawo komponować akcje serwerowe w dowolnej kolejności. To nie drobiazg, to nowa powierzchnia ataku, a model autoryzacji trzeba tu będzie budować od nowa.
+ - *Kontekst.* Obowiązkowy wymóg, ważny dla implementacji.
+ - *Wersjonowanie.* Proces zmienił sygnaturę. Wszystkie zapisane przepływy, które się do niego odwołują, właśnie stały się niepoprawne. Strategia migracji.
+ - *Debug i obserwowalność.* To było ryzyko numer jeden na mojej własnej liście wad i wciąż go nie zamknąłem. Czym jest stack trace w procesorze grafowym i jak człowiek rozumie, gdzie dokładnie się zepsuło.
+
+ Na to wszystko są odpowiedzi. Nazywają się commando.
+
+** Referencje do części 2
+
+Teoria:
+
+- [[https://en.wikipedia.org/wiki/Directed_acyclic_graph][DAG - Directed acyclic graph]]
+- [[https://en.wikipedia.org/wiki/Topological_sorting][Topological sorting]]
+- [[https://en.wikipedia.org/wiki/Domain-specific_language][Domain-specific language]]
+
+Graf danych:
+
+- [[https://graphql.org/][GraphQL]]
+- [[https://pathom3.wsscode.com/][Pathom 3 (Clojure)]]
+
+Orkiestracja i DAG zadań:
+
+- [[https://docs.aws.amazon.com/step-functions/latest/dg/concepts-amazon-states-language.html][AWS Step Functions - Amazon States Language]]
+- [[https://airflow.apache.org/][Apache Airflow]]
+- [[https://argoproj.github.io/workflows/][Argo Workflows]]
+- [[https://temporal.io/][Temporal]]
+- [[https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idneeds][GitHub Actions - klucz needs:]]
+
+To samo dla nie-inżynierów:
+
+- [[https://nodered.org/][Node-RED]]
+- [[https://n8n.io/][n8n]]
+- [[https://zapier.com/][Zapier]]
+- [[https://nifi.apache.org/][Apache NiFi]]
+
+Graf zależności w budowaniu:
+
+- [[https://nixos.org/][Nix]]
+- [[https://bazel.build/][Bazel]]
+- [[https://en.wikipedia.org/wiki/Make_(software)][Make]]
+
+Języki procesowe i wspólny język biznesu:
+
+- [[https://www.omg.org/spec/BPMN/2.0/][BPMN 2.0 (OMG)]] ([[https://en.wikipedia.org/wiki/Business_Process_Model_and_Notation][wiki]])
+- [[https://en.wikipedia.org/wiki/Business_Process_Execution_Language][BPEL]]
+- [[https://camunda.com/][Camunda]]
+- [[https://learn.microsoft.com/en-us/dotnet/framework/windows-workflow-foundation/][Windows Workflow Foundation]]
+- [[https://cucumber.io/docs/gherkin/][Gherkin]] / [[https://cucumber.io/][Cucumber]]
+
+Inne:
+
+- [[https://modelcontextprotocol.io/][MCP - Model Context Protocol]]
+
+
+-----
+
+/Tekst: [[https://creativecommons.org/licenses/by/4.0/deed.pl][CC BY 4.0]] - można swobodnie dzielić się i adaptować pod warunkiem wskazania autorstwa./
+
+/Przykłady kodu w artykule: [[https://opensource.org/license/mit][MIT]]./
+
+/Biblioteka Commando jest rozpowszechniana osobno na [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/

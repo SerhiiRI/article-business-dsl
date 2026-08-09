@@ -1,0 +1,77 @@
+* Część 1. Problem. Dlaczego biznes i inżynieria mówią różnymi językami
+
+#+BEGIN_HTML
+<div align="center">
+ <img src="../assets/1/intro_kirk.jpeg" width="400" alt="description" />
+</div>
+#+END_HTML
+
+Jeśli spojrzeć na problem współczesnego IT z boku, wszystko to wygląda na dość zgrany mechanizm: opis i realizacja, metodyka pracy, zasady, strategie, planowanie zasobów wdrożeniowych oraz synchronizacja zadań i technik, które pozwalają objaśniać pewną formę abstrakcji. Jeden problem — zejście abstrakcji pionem z góry na dół i komunikacja. 9 na 10 osób rozumie (nieważne jak, wystarczy nawet to, że po prostu o tym słyszeli), czym są Scrum, Kanban, Agile, UML. Dobra połowa menedżerów rozumie techniki zarządzania i planowania zasobami, wyceny projektów i długu technicznego. I na liczbach to działa (nie na moich liczbach) — tyle że są to produkty rozwiązań, o które mało kto prosił ze świata inżynierów: Agile, Kanban, Scrum skupiają się bardziej na politykach i procesach — ale to wszystko opisuje realny stan projektu i jego posuwanie się naprzód po biznesowych obietnicach o wiele bardziej niż realną efektywność — bo czasem to nieistotne. Żadna z wymienionych zasad nie tłumaczy, jak człowiek ma opisać Zadanie. Nikt nie mówi: „dla podniesienia efektywności każdy ticket musi mieć minimum trzy opisowe ~attachment~ w Jirze z trzema akapitami wyjaśnienia problemu”. Zazwyczaj ten moment nikogo nie interesuje i mało kto zadaje sobie to pytanie w ramach podnoszenia efektywności. Tu zaczyna się przepaść subiektywności, a stara agile'owa korba, która napędza kanban, to całkiem życiowy model. Więc w większości przypadków w bardzo potężnej firmie z tonami procesów całkiem można dostać zadanie z jedynym opisem „Zepsuł się panel wyszukiwania”. (swoją drogą rozpisana strona A4 tekstu błędu też niezbyt dobrze tłumaczy problem). Znowu przepaść subiektywności. Ale w tym właśnie rzecz.
+
+ Tu od razu ktoś mi zaprzeczy: konwencje opisu zadań istnieją (przyznaję się, nie wszystkie znałem, dowiedziałem się przy pisaniu artykułu): User story („As a … I want … so that …”), acceptance criteria, INVEST, Given/When/Then z BDD, Specification by Example, Event Storming, C4. To wszystko jest, to wszystko działa, i jeśli ktoś prowadzi projekt w tych ramach, to naprawdę dobrze, nie będę udawał, że jest inaczej. Ale spójrzmy, co dokładnie one optymalizują: optymalizują /jakość opisu problemu/. Żadna z nich nie uczy uczestników rozumieć nawzajem swojej logiki biznesowej. Analityk po idealnie napisanej user story pozostaje analitykiem, inżynier pozostaje inżynierem, a między nimi zostaje dokładnie ten sam dystans, od którego zaczęli. Nauczyliśmy się staranniej formułować to, co mówimy — i ani razu nie spróbowaliśmy umówić się co do języka, którym mówimy. To właśnie jest *Semantic Gap*: nie brak dyscypliny opisu, a brak wspólnego słownika dla tego, CO jest opisywane.
+
+ I ten rozdźwięk nie jest przypadkowy, jest strukturalny. Prawo Conwaya mówi, że system powtarza strukturę komunikacyjną organizacji, która go buduje. Ale ma ono mniej cytowaną drugą stronę: jeśli Wasze działy rozmawiają różnymi językami, Wasz system będzie złożony z podsystemów, które też rozmawiają różnymi językami — i będziecie płacić za tłumaczenie na każdym styku, wiecznie i w obie strony. Uniwersalnego języka porozumienia nikt tak i nie wymyślił. A gdyby wymyślono, zbudowano by Babilon i mielibyśmy znacznie ciekawsze problemy.
+
+ Rozejścia zachodzą na poziomach abstrakcji, które interesują tego czy innego uczestnika cyklu produkcyjnego dowolnego produktu IT, a zwłaszcza w niechęci do wychodzenia poza nomenklaturę, w której czujemy się dobrze — i to jest zrozumiałe: jeśli ktoś całe życie pracuje w Wordzie, to właśnie opis zadań czy dokumentacji w dokumentach jest z jego punktu widzenia całkiem normalny. W łamaniu tego paradygmatu nikt nie jest zainteresowany poza samym „zasobem” (inżynierowie, projektanci…), dla których poziom tego, co mówi Architekt, Tester, Projektant — to trzy różne sposoby komunikacji z różnymi podejściami i abstrakcyjnym myśleniem na końcach.
+
+ Pracując w pierwszej pracy, analizowałem UML i Excel, który miał się idealnie przekładać na aplikacje Spring. Analitycy biznesowi projektowali specyfikacje właśnie w tym, a przy przekładaniu diagramu klas na realny system powiązań bazy danych poprzez klasy Javy z adnotacjami Hibernate dziwiłem się, jak wiele trzeba było przerabiać i doprecyzowywać. W tym właśnie tkwił wielki problem, bo to, co podano jako diagram klas z diagramem komponentów, było używane przez ludzi tak, jakby czytając tę specyfikację, można było w pełni opisać życiorys produktu po jego realizacji — (pozwolę sobie na krytykę) psi gnój. To było złe użycie, brak kontekstu, niewiedza, jednostronność, kiepskie tłumaczenie zadań. F. Brooks w swojej analogii efektywnego projektowania produktów proponował koncepcję operacji chirurgicznej: jeden lider, który buduje architekturę (operujący), a inżynierowie dookoła asystują (pielęgniarki/pielęgniarze). I to jest słuszny tok myślenia. Gdyby analityk biznesowy siedział obok mnie, wszystko robiłoby się wielokrotnie szybciej — i gdzieś później miałem okazję się o tym przekonać.
+
+ Ale rzecz dalej polega na dość formalnych sprawach, nie na „zły analityk”, „zły diagram”, „zły inżynier” — nie, to wszystko jest problemem rozwarstwienia abstrakcji, głównie przez różny leksykon problemów biznesowych, elastycznych słów typu „procesy” czy „strategie”, które z inżynierskiego punktu widzenia w ogóle się nie trzymają kupy. Programista, którego wtajemniczono w rozmowy z klientem, szybko naprawia diagram klas; Analityk, znając strukturalne jednostki opisu usług biznesowych, lepiej tworzy diagramy przepływu danych między komponentami. Ale to nigdy nie jest ideał absolutny — to po prostu diagramik, a nie idealna, skompresowana forma logiki biznesowej.
+ To jak rośliny: żeby coś pokazywały, trzeba o nie dbać, a problem w tym, że wszystkie te rzeczy są w większości jednorazowe. Więc UML jako klej, tickety, dokumenciki do komunikacji między warstwami abstrakcji działają w większości „zadowalająco”. Tak przeprowadziliśmy się z docx na Skypie do Jiry, ale to zmieniło sposób organizacji i liczbę kliknięć — i tyle. W takich cyklach żadnego know-how nie było, bo przecież działa: budżety rozumieją IT, IT rozumie budżety.
+
+
+A jeśli to nie wystarcza? A jeśli trzeba być efektywnym ponad miarę. Startupy to idealny przykład dobrych pomysłów i zgranej pracy, i to wszystko banalnie przez rozmiary i obciążenie biznesowe. Jeśli powiększymy zespół startupu x2, nie będzie on x2 szybszy; jeśli zwiększymy kod x3, to współczynnik spowolnienia realizacji nigdy nie będzie równy x1. To wszystko dość oczywiste rzeczy bez panaceum, ale każdy musi przez nie przejść. Nie ma tu magicznej metodyki ani zasad, które pozwolą utrzymać wszystko w jakości — to bezpośrednia i uporządkowana praca architektów na zasadzie operacji na sercu. Jeśli być maksymalnie rygorystycznym, rozumieć, jak żonglować długiem technicznym (a to osobny rodzaj sztuki), całkiem możemy wyjść na przyzwoity poziom produktu. Nie idealny.
+
+Kiedy produkt zaczyna „puchnąć” w idealnym świecie, zaczyna się jego wewnętrzna erozja — dodawanie warunków biznesowych nawet pod czujnym okiem tworzy martwy kod. Kod niemal natychmiast degraduje, rozpada się, rodzi się już martwy, mniej strukturalny. Stan rzeczy wpływa na metodyki testowania, zasady komunikacji i tak dalej.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/1/monolith.jpeg" width="500" alt="Monolith" />
+</div>
+#+END_HTML
+
+ To nie są problemy — to normalny stan rzeczy na dziś. Wszystko rozwinęło się tak, że to nie inżynierowie przez lata dyktowali, jak ma wyglądać idealny, kontrolowany cykl życia produktu, a właśnie zarząd, biznes i rzeczywistość.
+ Dlatego Java czy C# to znakomite języki biznesowe: ci, którzy tworzyli ich składnię, doskonale rozumieli naturę dzisiejszych rzeczy. Te języki dobrze się skalują, a frameworki na nich stały się już standardami rozwiązywania zadań biznesowych przy bardzo grubym zasobie. Ale zachodzi tu ciekawe podstawienie: architekturę niesie framework. Niesie na tyle, że sama rola architekta rozpuszcza się i zostaje zastąpiona diagramem klas albo komponentów w UML. Jeśli w Springu potrzebujemy skądś ciągnąć dane, piszemy ~Repository~, jeśli coś ma obsługiwać — ~Service~. Wszystko dość proste, a UML siada na to niemal idealnie — bo opisuje dokładnie to, co framework już rozstrzygnął za Ciebie. Ceną tej prostoty są cienkie abstrakcje. Dopóki jesteś wewnątrz nomenklatury, wszystko świetnie; gdy tylko trzeba zaprojektować coś własnego, okazuje się, że nie ma czym projektować i, co ważniejsze, nie ma komu (choć tu oczywiście można i trzeba się ze mną spierać).
+
+ W tych rozwiązaniach, gdzie chcemy mieć kontrolę, szybkość, swobodę decyzji, opuszczamy wyspę Javy i C# i zaczynamy myśleć inaczej. I tu właśnie dochodzę do sedna centralnego problemu cyklu artykułów: tam, gdzie porzucamy stos OOP z UML-em, spadamy z cywilizowanego świata do ekosystemu Amazonii, jakbyśmy przełączali Downton Abbey i oglądali Mad Maxa. Liczba inteligentnych świrów z własnymi pomysłami po prostu zwala z nóg: funkcyjni konserwatywni, funkcyjni lekkich obyczajów (lisperzy), pythoniści rozwiązujący problemy najmniejszym punktem podparcia, php-załatwiacze. Wiele wzorców po prostu tu nie sięga, a erozja jest tu strukturalnie gorsza, i przyczyna jest prosta: niemal każdy taki projekt jest custom. Wspólnej zgody starcza dokładnie na kilka styków, a dalej każdy genialnie rozwiązuje swoje 30% i żyje z tym wiecznie. Tam, gdzie nie ma gotowego rozwiązania dla abstrakcji, pojawia się kula u nogi. A w projektach na dużą skalę, napisanych na własnych rozwiązaniach, degradacja i erozja biznesowa bez kontroli zjadają architekturę, zamieniając naprawdę genialne koncepty w dobowe abstrakty, których wyciągać boją się całe pokolenia inżynierów. Cały świat się do tego dostosował: jak? Zawsze był jeden algorytm życia takich systemów: nie naprawiamy czegoś, tylko tworzymy nowe i zastępujemy stare.
+
+ I tu wypada powiedzieć o AI, bo przyjęło się je wspominać jako odpowiedź na wszystko powyższe. Odpowiedzi nie ma. AI nie poprawiło flow — przyspieszyło inżynierów, przyspieszyło cykl produkcyjny, potaniło pisanie kodu i dokładnie na tym się zatrzymało. Erozja nigdzie nie zniknęła: kod tak samo rodzi się martwy, po prostu szybciej i w większych ilościach. Przepaść między menedżerem a inżynierem nie zwęziła się ani o milimetr, bo AI siedzi po stronie inżyniera i mówi jego językiem — nie jest trzecim uczestnikiem rozmowy, jest wzmacniaczem jednego z dwóch. Problem niekontrolowalności kodu i słabego powiązania między tym, kto prosi, a tym, kto robi, istnieje z AI i bez niego tak samo. Co gorsza: kiedy rotacja kodu staje się tania, znika ostatni ekonomiczny powód, by trzymać architekturę w głowie. Całkowicie odczepiamy się od architektury i puszczamy wszystko na bezarchitektoniczne istnienie, gdy nikt już nie pamięta zasad, według których istniejemy.
+
+Podsumowując, co mamy:
+- Nieidealną komunikację, która nigdy nie przekazuje 100% zrozumienia zadania. Bo Agile, Scrum, Kanban, Lean w ogóle nie są o produkcie.
+- Obóz OOP, który żyje w czystości dla całkiem zwyczajnych, szablonowych rzeczy.
+- Anarchistów, którzy piszą we wszystkim pozostałym, co jeszcze gorzej poddaje się kontroli biznesowej.
+- Produkty, które rosną w rozmiarze głównie na skutek regulacji wymagań biznesowych i z reguły z długiem technicznym wielkości całego projektu — jak troska o kolor zębów przy zaawansowanym zapaleniu ozębnej.
+
+I tu muszę wyciągnąć wniosek, który mnie samemu niezbyt się podoba. Oba obozy przegrały, ale przegrały różnie, a obóz cywilizowany przegrał bardziej fundamentalnie. Ekosystema OOP oddała architekturę frameworkowi i oduczyła się projektować — za to ma czysto. Anarchiści projektować potrafią, ale każdy projektuje dla siebie i dlatego mają bałagan. Różnica polega na tym, że bałagan da się wyleczyć, a oduczenia — nie.
+
+ Dlatego dalej świadomie idę w stronę anarchii. Nie dlatego, że jest lepsza, nie dlatego, że lubię inteligentnych świrów (choć lubię), a dlatego, że jest jedyną, w której to zadanie w ogóle ma rozwiązanie. Jeśli kontrakt między biznesem a inżynierią nie istnieje w naturze — trzeba go będzie wynaleźć. A wynaleźć coś można tylko tam, gdzie wolno Ci wynajdywać.
+
+Mam własne rozwiązanie wszystkich tych problemów.
+
+** Referencje do części 1
+
+- [[https://agilemanifesto.org/][Agile Manifesto]]
+- [[https://en.wikipedia.org/wiki/Scrum_(software_development)][Scrum]] / [[https://en.wikipedia.org/wiki/Kanban_(development)][Kanban]] / [[https://en.wikipedia.org/wiki/Lean_software_development][Lean Software Development]]
+- [[https://en.wikipedia.org/wiki/Unified_Modeling_Language][UML - Unified Modeling Language]]
+- [[https://en.wikipedia.org/wiki/User_story][User story]]
+- [[https://www.agilealliance.org/glossary/acceptance-criteria/][Acceptance criteria (Agile Alliance)]]
+- [[https://en.wikipedia.org/wiki/INVEST_(mnemonic)][INVEST]]
+- [[https://en.wikipedia.org/wiki/Behavior-driven_development][BDD - Behavior-driven development]], w szczególności [[https://martinfowler.com/bliki/GivenWhenThen.html][Given-When-Then (M. Fowler)]]
+- [[https://en.wikipedia.org/wiki/Specification_by_example][Specification by Example]]
+- [[https://www.eventstorming.com/][Event Storming]] ([[https://en.wikipedia.org/wiki/Event_storming][wiki]])
+- [[https://c4model.com/][C4 model]]
+- [[https://en.wikipedia.org/wiki/Semantic_gap][Semantic gap]]
+- [[https://www.melconway.com/Home/Conways_Law.html][Prawo Conwaya - oryginalny artykuł M. Conwaya]] ([[https://en.wikipedia.org/wiki/Conway%27s_law][wiki]])
+- [[https://en.wikipedia.org/wiki/The_Mythical_Man-Month][F. Brooks, The Mythical Man-Month]] - stąd analogia zespołu chirurgicznego
+
+
+-----
+
+/Tekst: [[https://creativecommons.org/licenses/by/4.0/deed.pl][CC BY 4.0]] - można swobodnie dzielić się i adaptować pod warunkiem wskazania autorstwa./
+
+/Przykłady kodu w artykule: [[https://opensource.org/license/mit][MIT]]./
+
+/Biblioteka Commando, o której mowa w kolejnych częściach, jest rozpowszechniana osobno na [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/

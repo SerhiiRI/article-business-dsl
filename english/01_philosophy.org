@@ -1,0 +1,77 @@
+* Part 1. The Problem. Why business and engineering speak different languages
+
+#+BEGIN_HTML
+<div align="center">
+ <img src="../assets/1/intro_kirk.jpeg" width="400" alt="description" />
+</div>
+#+END_HTML
+
+Looked at from the outside, modern IT seems like a well-oiled machine: specification and implementation, work methodologies, principles, strategies, planning of implementation capacity, task and tooling sync, and techniques that let us explain one form of abstraction or another. There's just one problem - passing abstractions down the vertical, and communication. Nine people out of ten know (however vaguely - having merely heard of them is enough) what Scrum, Kanban, Agile and UML are. A good half of managers know resource planning and management techniques, project estimation and technical debt. And on paper it works (not on my paper) - but these are products of decisions that few people in the engineering world ever asked for: Agile, Kanban and Scrum are mostly about policies and processes - and all of that describes the real state of a project and its progress against business promises far more than it describes real effectiveness, because sometimes effectiveness simply doesn't matter. Not one of those principles explains how a person is supposed to describe a Task. Nobody says "to raise effectiveness, every ticket must have at least three descriptive ~attachments~ in Jira with three paragraphs explaining the problem". Usually nobody cares about this part, and few people ever raise the question in the context of improving effectiveness. This is where the chasm of subjectivity opens up, and the old Agile crank that turns the kanban board is a perfectly viable model. So in a very serious company with a ton of process, you can quite easily receive a task whose entire description is "The search panel is broken". (By the way, a full A4 page of error text doesn't explain the problem all that well either.) Another pit of subjectivity. But that's exactly the point.
+
+ Here people will immediately object: conventions for describing tasks do exist (I'll admit I didn't know all of them - I found out while writing this article): user stories ("As a ... I want ... so that ..."), acceptance criteria, INVEST, Given/When/Then from BDD, Specification by Example, Event Storming, C4. All of it exists, all of it works, and if someone runs a project inside those frames, that's genuinely good - I'm not going to pretend otherwise. But look at what exactly they optimize: they optimize /the quality of the problem description/. None of them teaches the participants to understand each other's business logic. After a perfectly written user story, the analyst is still an analyst, the engineer is still an engineer, and the distance between them is exactly what it was when they started. We learned to phrase what we say more carefully - and never once tried to agree on the language we say it in. That is the *Semantic Gap*: not a lack of description discipline, but the lack of a shared vocabulary for WHAT is being described.
+
+ And this gap isn't accidental, it's structural. Conway's Law says a system mirrors the communication structure of the organization that builds it. But it has a less quoted flip side: if your departments speak different languages, your system will be assembled from subsystems that also speak different languages - and you will pay for translation at every seam, forever, in both directions. Nobody has ever come up with a universal language. And if anyone had, we would have finished the Tower of Babel and would now have far more interesting problems.
+
+ The divergence happens at the levels of abstraction that interest one participant or another in the production lifecycle of any IT product - and especially in the unwillingness to step outside the vocabulary we feel comfortable in. That's understandable: if someone has worked in Word their whole life, describing tasks or documentation in documents is perfectly normal from where they stand. Nobody is interested in breaking that paradigm except the "resource" itself (engineers, designers, and so on), for whom what the Architect, the Tester and the Designer each say amounts to three different modes of communication, with different approaches and different abstract thinking at each end.
+
+ At my first job I worked through UML and Excel that were supposed to map perfectly onto Spring applications. The business analysts designed their specifications in exactly that, and while translating a class diagram into a real system of database relationships through Java classes with Hibernate annotations, I kept being amazed at how much had to be redone and clarified. That's where the big problem came from, because what was handed over as a class diagram plus a component diagram was used by people as if reading that specification could fully describe the life story of the product after it was built - (allow me the criticism) that's dog shit. It was bad usage, missing context, ignorance, one-sidedness, poor translation of tasks. F. Brooks, in his analogy for effective product design, proposed the idea of a surgical team: one leader who builds the architecture (the surgeon), with engineers assisting around them (the nurses). And that's the right line of thinking. If the business analyst had been sitting next to me, everything would have been done many times faster - and somewhat later I got the chance to confirm exactly that.
+
+ But further on, the matter is fairly formal - it's not about "bad analyst", "bad diagram", "bad engineer". No, all of it is the problem of abstractions delaminating, mostly because of a different lexicon for business problems, of stretchy words like "processes" or "strategies" that don't hold together at all from an engineering point of view. A programmer who has been let into the conversations with the client fixes the class diagram quickly; an analyst who knows the structural units used to describe business services builds better data flow diagrams between components. But it's never an absolute ideal - it's just a little diagram, not a perfectly compressed form of business logic.
+ It's like plants: for them to show you anything, you have to tend them, and that's the problem - all these things are mostly single-use. So UML as glue, tickets, little documents for communication between layers of abstraction all work "adequately" at best. That's how we moved from Docx over Skype to Jira, but that changed the way things are organized and the number of clicks - and nothing else. There was no know-how in those cycles, because it works: budgets understand IT, IT understands budgets.
+
+
+And what if that isn't enough? What if you have to be effective right up to the edge? Startups are the perfect example of good ideas and coordinated work, and it all comes down, plainly, to size and business load. If we double a startup's headcount, it won't be twice as fast; if we triple the amount of code, the slowdown factor on delivery will never be exactly 1x. All of this is fairly obvious and has no cure, and everyone has to live through it. There's no magic methodology or set of principles that lets you keep everything in good shape - it's direct, patient work by architects, done like open-heart surgery. If you are as strict as possible and understand how to juggle technical debt (an art form of its own), you can quite reasonably reach a decent product. Not a perfect one.
+
+When a product starts to "swell" even in an ideal world, its internal erosion begins - adding business conditions, even under a watchful eye, creates dead code. Code degrades almost instantly, falls apart, is born dead already, less structured. That state of affairs shapes testing methodologies, communication principles, and everything else.
+
+#+BEGIN_HTML
+<div align="center">
+  <img src="../assets/1/monolith.jpeg" width="500" alt="Monolith" />
+</div>
+#+END_HTML
+
+ These aren't problems - this is the normal state of things today. Everything evolved so that it wasn't engineers who spent years dictating what a perfect, controlled product lifecycle should look like, but management, business and reality.
+ That's why Java and C# are excellent business languages: the people who designed their syntax understood the nature of things perfectly well. These languages scale nicely, and the frameworks built on them have become the standard way of solving business problems with a very rough amount of resource. But an interesting substitution happens here: the framework carries the architecture. It carries it so thoroughly that the role of the architect dissolves and gets replaced by a UML class or component diagram. In Spring, if we need to pull data from somewhere, we write a ~Repository~; if something does the serving, a ~Service~. It's all fairly simple, and UML fits it almost perfectly - because it describes exactly what the framework has already decided for you. The price of that simplicity is thin abstractions. As long as you stay inside the vocabulary, everything is great; the moment you need to design something of your own, it turns out there's nothing to design with and, more importantly, nobody to do it (though here, of course, you can and should argue with me).
+
+ In the kind of solutions where we want control, speed and freedom of decision, we leave the island of Java and C# and start thinking differently. And this is exactly where I get to the heart of this article series: the moment we leave the OOP stack with its UML, we fall out of the civilized world into the Amazon rainforest, like switching from Downton Abbey to Mad Max. The number of brilliant lunatics with ideas of their own is simply off the charts: conservative functional folks, the loose-behavior functional folks (the Lispers), Pythonistas solving problems with the smallest possible fulcrum, PHP fixers. A lot of patterns simply don't reach this far, and the erosion here is structurally worse, for a simple reason: almost every such project is custom. Shared agreement covers exactly a few seams, and beyond that everyone brilliantly solves their own 30% and lives with it forever. Where there's no ready-made solution for an abstraction, a crutch appears. And in large projects written on homegrown solutions, uncontrolled degradation and business erosion eat the architecture, turning genuinely brilliant concepts into fossilized abstractions that whole generations of engineers are afraid to touch. The whole world adapted to this - how? There has always been one algorithm for the life of such systems: we don't fix something, we build a new one and replace the old.
+
+ And this is the right place to mention AI, because it's customary to bring it up as the answer to everything written above. There is no answer. AI didn't improve the flow - it speed up engineers, speed up the production cycle, made writing code cheaper, and stopped right there. The erosion hasn't gone anywhere: code is still born dead, just faster and in larger volumes. The gap between the manager and the engineer hasn't narrowed by a millimeter, because AI sits on the engineer's side and speaks the engineer's language - it isn't a third participant in the conversation, it's an amplifier for one of the two. The problem of uncontrolled code and the poor link between the one who asks and the one who does exists with AI and without it in exactly the same way. Worse: when rotating code becomes cheap, the last economic reason to keep architecture in your head disappears. We detach from architecture completely and let everything drift into an architecture-free existence, where nobody remembers the principles we're living by anymore.
+
+So, to sum up what we have:
+- Imperfect communication that never conveys 100% of the understanding of a task. Because Agile, Scrum, Kanban and Lean are not about the product at all.
+- The OOP camp, which lives in cleanliness while doing perfectly ordinary boilerplate things.
+- The anarchists, who write everything else, which is even harder for business to control.
+- Products that grow in size mostly because business requirements keep regulating them, and that as a rule carry tech debt the size of the entire project - like worrying about the color of your teeth while running an advanced case of periodontitis.
+
+And here I have to draw a conclusion I don't particularly like myself. Both camps lost, but they lost differently, and the civilized camp lost more fundamentally. The OOP ecosystem handed architecture over to the framework and forgot how to design - but at least it's clean in there. The anarchists can design, but everyone designs for themselves, and that's why they live in a mess. The difference is that a mess can be cleaned up, and forgetting how cannot.
+
+ So from here on I deliberately move toward anarchy. Not because it's better, not because I like brilliant lunatics (although I do), but because it's the only place where this task has a solution at all. If a contract between business and engineering doesn't exist in nature, it will have to be invented. And you can only invent something where you're allowed to invent.
+
+I have my own solution to all of these problems.
+
+** References for Part 1
+
+- [[https://agilemanifesto.org/][Agile Manifesto]]
+- [[https://en.wikipedia.org/wiki/Scrum_(software_development)][Scrum]] / [[https://en.wikipedia.org/wiki/Kanban_(development)][Kanban]] / [[https://en.wikipedia.org/wiki/Lean_software_development][Lean Software Development]]
+- [[https://en.wikipedia.org/wiki/Unified_Modeling_Language][UML - Unified Modeling Language]]
+- [[https://en.wikipedia.org/wiki/User_story][User story]]
+- [[https://www.agilealliance.org/glossary/acceptance-criteria/][Acceptance criteria (Agile Alliance)]]
+- [[https://en.wikipedia.org/wiki/INVEST_(mnemonic)][INVEST]]
+- [[https://en.wikipedia.org/wiki/Behavior-driven_development][BDD - Behavior-driven development]], in particular [[https://martinfowler.com/bliki/GivenWhenThen.html][Given-When-Then (M. Fowler)]]
+- [[https://en.wikipedia.org/wiki/Specification_by_example][Specification by Example]]
+- [[https://www.eventstorming.com/][Event Storming]] ([[https://en.wikipedia.org/wiki/Event_storming][wiki]])
+- [[https://c4model.com/][C4 model]]
+- [[https://en.wikipedia.org/wiki/Semantic_gap][Semantic gap]]
+- [[https://www.melconway.com/Home/Conways_Law.html][Conway's Law - the original article by M. Conway]] ([[https://en.wikipedia.org/wiki/Conway%27s_law][wiki]])
+- [[https://en.wikipedia.org/wiki/The_Mythical_Man-Month][F. Brooks, The Mythical Man-Month]] - the source of the surgical team analogy
+
+
+-----
+
+/Text: [[https://creativecommons.org/licenses/by/4.0/deed.en][CC BY 4.0]] - free to share and adapt with attribution./
+
+/Code examples in the article: [[https://opensource.org/license/mit][MIT]]./
+
+/The Commando library discussed in the following parts is distributed separately under the [[https://www.eclipse.org/legal/epl-2.0/][Eclipse Public License 2.0]]: [[https://github.com/funkcjonariusze/commando][github.com/funkcjonariusze/commando]]./
+
+/© 2026 Serhii Riznychuk (SerhiiRI)/
